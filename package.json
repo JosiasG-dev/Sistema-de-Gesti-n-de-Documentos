@@ -1,0 +1,26 @@
+{
+  "name": "gestion-documental-antigravity",
+  "version": "1.0.0",
+  "description": "Plataforma web de gestión documental con control de versiones",
+  "private": true,
+  "scripts": {
+    "install:all": "npm run install:backend && npm run install:frontend",
+    "install:backend": "cd backend && npm install",
+    "install:frontend": "cd frontend && npm install",
+    "build:frontend": "cd frontend && npm run build",
+    "start:backend": "cd backend && node src/index.js",
+    "dev:backend": "cd backend && node --watch src/index.js",
+    "dev:frontend": "cd frontend && npm run dev",
+    "seed": "cd backend && node src/db/seed.js",
+    "test:backend": "cd backend && node --test --test-reporter=spec tests/**/*.test.js",
+    "test:coverage": "cd backend && node --test --experimental-test-coverage tests/**/*.test.js"
+  },
+  "keywords": [
+    "gestion-documental",
+    "control-de-versiones",
+    "document-management",
+    "version-control"
+  ],
+  "author": "Equipo de Desarrollo",
+  "license": "ISC"
+}

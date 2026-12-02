@@ -1,0 +1,39 @@
+{
+  "name": "gestion-documental-backend",
+  "version": "1.0.0",
+  "description": "Backend REST API para plataforma de gestión documental con control de versiones",
+  "main": "src/index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "seed": "node src/db/seed.js",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "test:coverage:versions": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include=src/services/versionService.js --test-coverage-lines=71 tests/versions.test.js",
+    "test:coverage:locks": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include=src/services/lockService.js --test-coverage-lines=71 tests/locks.test.js",
+    "test:coverage:permissions": "node --test --test-concurrency=1 --experimental-test-coverage --test-coverage-include=src/services/permissionService.js --test-coverage-lines=71 tests/permissions.test.js tests/permission_service_collaboration.test.js tests/extended_api.test.js",
+    "test:coverage": "npm run test:coverage:versions && npm run test:coverage:locks && npm run test:coverage:permissions"
+  },
+  "dependencies": {
+    "archiver": "^8.0.0",
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^18.0.10",
+    "express": "^4.21.2",
+    "express-async-errors": "^3.1.1",
+    "express-rate-limit": "^8.7.5",
+    "file-type": "^22.3.0",
+    "helmet": "^8.0.0",
+    "jsonwebtoken": "^9.0.2",
+    "multer": "^1.4.5-lts.1",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^10.6.2",
+    "pdf-parse": "^2.4.5",
+    "pg": "^8.23.1",
+    "swagger-ui-express": "^5.0.1",
+    "unzipper": "^0.12.5"
+  },
+  "devDependencies": {
+    "supertest": "^7.0.0"
+  }
+}
