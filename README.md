@@ -1,144 +1,162 @@
-# Plataforma web de gestión documental
+# Plataforma web de gestión documental con control de versiones
 
-Aplicación web para administrar carpetas y documentos, conservar su historial de versiones y controlar el acceso por usuario y rol. Los metadatos se guardan en PostgreSQL y los archivos se almacenan por SHA-256 en el sistema de archivos.
+Aplicación web para administrar carpetas y documentos, conservar su historial de versiones inmutables y controlar el acceso por usuario y rol. Los metadatos se guardan en PostgreSQL 16 y los archivos físicos se almacenan direccionados por SHA-256 en volúmenes persistentes.
 
 ## Funcionalidades principales
 
-- Inicio de sesión con roles de administración, edición, revisión y consulta.
-- Organización de documentos en carpetas jerárquicas (crear, renombrar, mover y enviar a papelera), traslado de archivos y permisos heredados.
-- Subidas en streaming (hasta 500 MB), bloqueo de edición e historial inmutable de versiones.
-- Comentarios, menciones, etiquetas, revisiones opcionales y notificaciones.
-- Búsqueda por metadatos y texto, vistas previas autenticadas y enlaces compartidos con vencimiento.
-- Panel administrativo completo (usuarios, permisos, bitácora append-only paginada, respaldos y configuración) y selector persistente de tema claro/oscuro por usuario.
-- Interfaz web React accesible, progreso de carga real y API documentada con OpenAPI/Swagger.
+- Inicio de sesión con roles de administración, edición, revisión y consulta (`admin`, `editor`, `reviewer`, `reader`).
+- Organización de documentos en carpetas jerárquicas (crear, renombrar, mover y enviar a papelera), traslado de archivos y permisos granulares heredados.
+- Subidas en streaming (hasta 500 MB), bloqueo exclusivo de edición e historial inmutable de versiones.
+- Comentarios, menciones, etiquetas, revisiones opcionales y notificaciones en aplicación y correo (Mailpit).
+- Búsqueda por metadatos y texto extraído, vistas previas autenticadas y enlaces compartidos con expiración.
+- Panel administrativo completo (usuarios, permisos por carpeta/usuario, bitácora append-only paginada, respaldos y configuración) y selector persistente de tema claro/oscuro por usuario.
+- API REST documentada con OpenAPI 3.0 / Swagger UI.
 
 ## Tecnologías
 
 | Componente | Tecnología |
 |---|---|
-| Interfaz web | React 19, TypeScript, Vite y Lucide React |
-| API | Node.js, Express y JavaScript ES modules |
-| Datos relacionales | PostgreSQL 16, `pg` y migraciones SQL versionadas |
-| Archivos | Sistema de archivos local, SHA-256, streams y detección de tipo real |
-| Seguridad | JWT, bcryptjs, Helmet, CORS, limitación de intentos y permisos por carpeta |
-| Correo de desarrollo | Mailpit y Nodemailer |
+| Interfaz web | React 19, TypeScript, Vite y Nginx |
+| API | Node.js 22+, Express y JavaScript ES modules |
+| Datos relacionales | PostgreSQL 16, `pg` y migraciones SQL versionadas (`001`–`007`) |
+| Archivos y respaldos | Volúmenes persistentes Docker, SHA-256, streams, `pg_dump`/`pg_restore` (PG 16) |
+| Seguridad | JWT, `bcryptjs`, Helmet CSP, CORS, rate limit y 3 roles PostgreSQL separados |
+| Correo de pruebas | Mailpit y Nodemailer |
 | Pruebas | Node.js test runner y Supertest |
-| Entorno local | Docker Compose |
 
-## Requisitos
+---
 
-- Docker Desktop con Docker Compose.
-- Node.js 20 o posterior.
-- Herramientas cliente de PostgreSQL 16 (`pg_dump` y `pg_restore`) en el `PATH` para ejecutar las pruebas de recuperación de respaldos.
+## Requisitos mínimos
 
-## Instalación local en Windows
+### Para usuarios normales (ejecución 100 % en Docker)
+- Windows 10/11 (64 bits), mínimo 4 GB de RAM recomendados (8 GB óptimo).
+- **Docker Desktop** con Docker Compose v2 habilitado (único software externo necesario). No requiere instalar Node.js, npm, PostgreSQL, Git ni editores.
 
-Desde PowerShell, en la carpeta del proyecto (si PowerShell bloquea `npm.ps1` por `ExecutionPolicy`, use `npm.cmd` en lugar de `npm`):
+### Adicional para desarrolladores (ejecución fuera de contenedores)
+- Node.js 20 o posterior (incluye `npm` / `npm.cmd`).
+- Docker Desktop para PostgreSQL 16 y Mailpit (o herramientas cliente de PostgreSQL 16 si ejecuta pruebas de respaldo directo en el host).
 
-1. Copie la configuración de ejemplo para Docker Compose y para el backend:
+---
 
-   ```powershell
-   Copy-Item .env.example .env
-   Copy-Item backend\.env.example backend\.env
-   ```
+## A. Instalación para usuarios normales (solo Docker Desktop + archivo ZIP)
 
-2. Reemplace `JWT_SECRET` en ambos archivos por un valor aleatorio de al menos 32 caracteres. Defina contraseñas aleatorias diferentes para `DB_BOOTSTRAP_PASSWORD`, `DB_PASSWORD` y `DB_MIGRATION_PASSWORD` en `.env`; copie las variables de conexión de runtime y migración a `backend\.env`. Puede generar secretos con:
+1. **Instale Docker Desktop** en Windows desde [docker.com/products/docker-desktop](https://www.docker.com/products/docker-desktop/) y ábralo hasta que indique **Engine running**.
+2. **Extraiga el archivo ZIP** completo del proyecto en una carpeta (por ejemplo `C:\Proyectos\GestionDocumental`).
+3. **Ejecute el instalador inicial:** haga doble clic (o ejecute desde PowerShell/CMD) en `scripts\install.bat`.
+   - Comprueba que Docker Desktop y Docker Engine estén activos.
+   - Si no existe `.env`, lo crea desde `.env.example` sin sobrescribir configuraciones previas.
+   - Genera automáticamente secretos criptográficos distintos para `JWT_SECRET`, `DB_BOOTSTRAP_PASSWORD`, `DB_PASSWORD` y `DB_MIGRATION_PASSWORD`.
+   - Solicita (o autogenera si presiona `ENTER`) la contraseña inicial `SEED_PASSWORD` (mínimo 12 caracteres) para los usuarios iniciales.
+4. **Inicie toda la plataforma:** ejecute `scripts\start.bat`.
+   - Construye las imágenes de backend y frontend cuando sea necesario.
+   - Inicia `postgres` (PostgreSQL 16), ejecuta `db-roles` (roles separados `document_admin`, `document_runtime`, `document_migrator`), aplica migraciones automáticamente, crea los usuarios iniciales solo si la base está vacía, e inicia `mailpit`, `backend` y `frontend`.
+5. **Abra su navegador** en **`http://localhost:3000`**.
+6. **Inicie sesión** con una de las cuentas iniciales creadas y la contraseña definida en `SEED_PASSWORD` (visible en `.env`):
+   - `admin` (Administrador)
+   - `editor` (Editor)
+   - `revisor` (Revisor)
+   - `lector` (Lector)
 
-   ```powershell
-   node --input-type=module -e "import { randomBytes } from 'node:crypto'; console.log(randomBytes(32).toString('hex'))"
-   ```
+### Direcciones del sistema
 
-   `DB_BOOTSTRAP_USER` es solo para administrar PostgreSQL y no debe usarse en la API. La API usa `DB_USER` y el proceso de migraciones usa `DB_MIGRATION_USER`.
+| Servicio | Dirección |
+|---|---|
+| Aplicación Web (Frontend) | `http://localhost:3000` |
+| API REST v1 | `http://localhost:4000/api/v1` (también accesible vía `/api/v1` desde el puerto `3000`) |
+| Documentación Swagger UI | `http://localhost:4000/api/docs` (y `http://localhost:3000/api/docs`) |
+| Especificación OpenAPI JSON | `http://localhost:4000/api/v1/swagger.json` |
+| Bandeja de correos Mailpit | `http://localhost:8025` |
 
-3. Inicie PostgreSQL 16 y Mailpit, y configure los roles separados:
+---
 
+## Operación diaria, respaldos y conservación de datos
+
+### Detener y reiniciar sin perder datos
+- Para **detener** el sistema conservando base de datos, archivos y respaldos: ejecute `scripts\stop.bat` (ejecuta `docker compose down`).
+- Para **volver a iniciar**: ejecute `scripts\start.bat`.
+- Para **consultar registros (logs)** en vivo: ejecute `scripts\logs.bat` (o `scripts\logs.bat backend` para un servicio específico).
+
+### Persistencia de información
+Los datos se conservan en cuatro volúmenes persistentes administrados por Docker (`postgres_data`, `storage_data`, `storage_tmp_data`, `backups_data`). Ni `scripts\stop.bat` (`docker compose down`) ni reiniciar Windows eliminan estos volúmenes.
+
+> **ADVERTENCIA:** El comando `docker compose down -v` **elimina todos los volúmenes administrados** y destruye permanentemente la base de datos, documentos, historial de versiones y respaldos almacenados dentro de Docker. No lo ejecute salvo que desee borrar por completo la instalación.
+
+### Respaldo y restauración
+- **Crear respaldo sincronizado:** Ejecute `scripts\backup.bat` (o desde el panel web en **Administración → Respaldos y Restauración**). Genera un archivo `.zip` dentro del volumen `backups_data` (`/app/backups`) con `database.dump` (PostgreSQL 16), todos los binarios SHA-256 referenciados y `manifest.json`, y exporta además una copia local en la carpeta `backups\`.
+- **Restaurar un respaldo existente:** Ejecute `scripts\restore.bat`. El script lista los respaldos disponibles, solicita el ID numérico y exige escribir `RESTAURAR` para confirmar. Detiene temporalmente el servidor API para evitar bloqueos de conexiones activas en PostgreSQL, ejecuta `BackupService.restoreBackup` con `pg_restore` (PostgreSQL 16) e integra los binarios verificados antes de reiniciar la API.
+
+### Actualizar el proyecto sin perder información
+1. Detenga los servicios con `scripts\stop.bat` (nunca use `-v`).
+2. Reemplace o actualice los archivos del código fuente conservando su archivo `.env`.
+3. Ejecute `scripts\start.bat`. Compose reconstruirá las imágenes y aplicará únicamente las migraciones SQL nuevas sin tocar usuarios ni documentos existentes.
+
+### Cambiar contraseñas
+- **Usuarios de la aplicación:** Inicie sesión como `admin`, vaya a **Administración → Usuarios y Roles**, haga clic en **Editar** sobre el usuario y defina una nueva contraseña segura (mínimo 8 caracteres).
+- **Roles internos de PostgreSQL:** Actualice `DB_PASSWORD` o `DB_MIGRATION_PASSWORD` en `.env` y ejecute `docker compose run --rm db-roles` seguido de `scripts\start.bat`.
+
+---
+
+## B. Instalación y flujo para desarrolladores
+
+### 1. Ejecutar backend y frontend manualmente (sin contenedores de aplicación)
+Si PowerShell bloquea `npm.ps1` por `ExecutionPolicy`, use `npm.cmd` en lugar de `npm`.
+
+1. Configure `.env` en la raíz (puede usar `scripts\install.bat`) y copie `backend\.env.example` a `backend\.env` con las mismas credenciales de `DB_USER`, `DB_PASSWORD`, `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD` y `JWT_SECRET` (sin copiar `DB_BOOTSTRAP_PASSWORD`).
+2. Levante únicamente infraestructura de datos y correo:
    ```powershell
    docker compose up -d postgres mailpit
-   docker compose ps
    docker compose run --rm db-roles
    ```
-
-   Ejecute `db-roles` después de crear PostgreSQL y cada vez que cambie las credenciales de los roles. En instalaciones nuevas, el volumen se inicializa con el usuario bootstrap configurado. Para volúmenes existentes, indique el usuario propietario anterior en `DB_LEGACY_OWNER`; el aprovisionamiento transfiere sus objetos al usuario migrador. PostgreSQL se publica solo en `127.0.0.1`; el puerto se define mediante `DB_PORT` (5432 por defecto). Mailpit está disponible en `localhost:8025`.
-
-4. Instale dependencias y configure una contraseña segura para las cuentas de ejemplo antes de preparar el esquema:
-
+3. Instale dependencias, ejecute el seed (solo en base vacía) e inicie ambos servidores:
    ```powershell
-   npm ci --prefix backend
-   npm ci --prefix frontend
-   $env:SEED_PASSWORD = Read-Host "Define la contraseña inicial (mínimo 12 caracteres)"
-   npm --prefix backend run seed
+   npm.cmd ci --prefix backend
+   npm.cmd ci --prefix frontend
+   $env:SEED_PASSWORD = Read-Host "Contraseña inicial (>=12 caracteres)"
+   npm.cmd --prefix backend run seed
+   npm.cmd --prefix backend run dev
+   ```
+   En otra terminal:
+   ```powershell
+   npm.cmd --prefix frontend run dev
    ```
 
-   El seed solo inserta los datos de ejemplo en una base vacía. La contraseña se define localmente mediante `SEED_PASSWORD`; no se guarda en el repositorio ni se muestra en pantalla.
+### 2. Migraciones de base de datos
+Las migraciones SQL versionadas (`backend/src/db/migrations/001` a `007`) se aplican automáticamente al arrancar el backend mediante la cuenta migradora (`document_migrator`). El proceso de arranque restringe la cuenta runtime (`document_runtime`) a DML en tablas de negocio y únicamente `SELECT, INSERT` sobre `audit_logs`.
 
-5. Inicie la API y la aplicación web en terminales separadas:
-
-   ```powershell
-   npm --prefix backend run dev
-   ```
-
-   ```powershell
-   npm --prefix frontend run dev
-   ```
-
-   Abra `http://localhost:3000`. La API está disponible en `http://localhost:4000/api/v1`; la documentación interactiva está en `http://localhost:4000/api/docs` y el documento OpenAPI en `http://localhost:4000/api/v1/swagger.json`.
-
-## Configuración
-
-El backend lee `backend\.env`. Use `DATABASE_URL` o configure las variables individuales:
-
-| Variable | Uso |
-|---|---|
-| `DATABASE_URL` | Conexión PostgreSQL para las operaciones de la API. |
-| `DATABASE_MIGRATION_URL` | Conexión independiente para aplicar migraciones y respaldos; si se omite, se usan las variables `DB_MIGRATION_*`. |
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Conexión de ejecución de la API, con privilegios limitados. |
-| `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD` | Cuenta propietaria del esquema usada por migraciones y `pg_dump`/`pg_restore`; no debe usarse para servir peticiones. |
-| `DB_BOOTSTRAP_USER`, `DB_BOOTSTRAP_PASSWORD` | Credenciales administrativas usadas únicamente por Docker para crear/configurar roles; no copiarlas a `backend\.env`. |
-| `DB_POOL_MAX` | Máximo de conexiones del pool. |
-| `JWT_SECRET`, `JWT_EXPIRES_IN` | Firma y duración de las sesiones. El secreto es obligatorio y debe tener al menos 32 caracteres. |
-| `CORS_ORIGIN` | Orígenes web permitidos; se admiten varios separados por comas. |
-| `MAX_FILE_SIZE_MB` | Tamaño máximo de subida; por defecto, 500 MB. |
-| `STORAGE_DIR`, `STORAGE_TEMP_DIR`, `BACKUPS_DIR` | Directorios de archivos, subidas temporales y respaldos. |
-| `LOCK_TIMEOUT_MINUTES`, `TRASH_RETENTION_DAYS` | Duración de bloqueos y conservación de la papelera. |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE` | Entrega de notificaciones por correo. En desarrollo, Mailpit escucha en `127.0.0.1:1025`. |
-
-Las migraciones versionadas de `backend/src/db/migrations/` se aplican al iniciar la API o el seed mediante la cuenta migradora. El proceso de inicio concede al runtime DML sobre tablas de negocio y solo `SELECT`/`INSERT` sobre `audit_logs`; no puede ejecutar DDL, `TRUNCATE` ni modificar `schema_migrations`. No ejecute el seed sobre una base de datos que contenga información que quiera conservar.
-
-## Pruebas y cobertura
-
-Las pruebas de integración requieren una base PostgreSQL **dedicada**, cuyo nombre termine en `_test`; la suite se niega a ejecutarse contra una base con otro nombre. Créela una vez:
+### 3. Pruebas automatizadas y cobertura
+Las pruebas requieren una base PostgreSQL dedicada cuyo nombre termine en `_test`:
 
 ```powershell
 docker compose exec -T postgres psql -U document_admin -d postgres -c "CREATE DATABASE document_management_test OWNER document_migrator;"
 docker compose run --rm -e PGDATABASE=document_management_test db-roles
 ```
 
-Use los nombres reales de `DB_BOOTSTRAP_USER` y `DB_MIGRATION_USER` si los personalizó.
+**Opción recomendada (incluye `pg_dump`/`pg_restore` PostgreSQL 16 dentro de Docker, sin instalar herramientas en Windows):**
+```powershell
+docker compose --profile test run --rm --build backend-test
+```
 
-En cada terminal donde ejecute pruebas, configure la conexión de esa ejecución:
-
+**Opción local directa en Windows:**
 ```powershell
 $env:DB_NAME = "document_management_test"
-npm --prefix backend test
-Remove-Item Env:DB_NAME
+$env:STORAGE_DIR = "./storage-test"
+$env:BACKUPS_DIR = "./backups-test"
+npm.cmd --prefix backend test
+npm.cmd --prefix backend run test:coverage
+Remove-Item Env:DB_NAME, Env:STORAGE_DIR, Env:BACKUPS_DIR
 ```
 
-Las pruebas toman el resto de la conexión y los secretos desde `backend\.env`; no use credenciales de ejemplo ni la base de datos de desarrollo.
-
-La suite se ejecuta en serie porque la prueba de recuperación restaura la base completa desde un respaldo. Para generar el informe de cobertura:
-
+Compilación de frontend:
 ```powershell
-npm --prefix backend run test:coverage
+npm.cmd --prefix frontend run build
 ```
 
-El comando de cobertura informa por separado servicios de versiones, bloqueos y permisos, y aplica a cada uno un umbral mínimo de 71% en líneas.
+---
 
-Las pruebas de respaldos llaman a `pg_dump` y `pg_restore` en la máquina que ejecuta Node.js. Instale las herramientas cliente de PostgreSQL 16 y agregue su carpeta `bin` al `PATH` si esos comandos no están disponibles.
+## Solución de errores comunes
 
-Para validar la compilación del frontend:
-
-```powershell
-npm --prefix frontend run build
-```
-
-La cobertura y los resultados de pruebas se deben tomar del informe generado en el entorno de ejecución; este README no declara porcentajes que no se hayan medido.
+- **`Docker Engine no está iniciado`:** Abra Docker Desktop y espere a que el indicador inferior esté en verde antes de ejecutar `scripts\install.bat` o `scripts\start.bat`.
+- **Error de puerto ocupado (`3000`, `4000`, `5432` o `8025`):** Cambie `FRONTEND_PORT`, `BACKEND_PORT`, `DB_PORT` o `MAILPIT_UI_PORT` en `.env` y vuelva a ejecutar `scripts\start.bat`.
+- **`Error: JWT_SECRET invalido` o credenciales faltantes:** Ejecute `scripts\install.bat` o complete las variables obligatorias en `.env`.
+- **Error `spawn pg_dump ENOENT` o `transaction_timeout` en Windows local:** Ocurre únicamente al ejecutar `tests/backup.test.js` directamente fuera de Docker con un cliente de PostgreSQL distinto a la versión 16. Ejecute las pruebas mediante `docker compose --profile test run --rm --build backend-test` o use `scripts\backup.bat` / `scripts\restore.bat`.
+- **Consultar registros de diagnóstico:** Ejecute `scripts\logs.bat` o `docker compose ps`.

@@ -35,6 +35,7 @@ export function createServer() {
     limit: 10,
     standardHeaders: 'draft-8',
     legacyHeaders: false,
+    validate: { xForwardedForHeader: false },
     message: { error: { code: 'LOGIN_RATE_LIMITED', message: 'Demasiados intentos. Espere 15 minutos e inténtelo nuevamente.' } }
   });
 

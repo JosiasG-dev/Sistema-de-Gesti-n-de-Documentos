@@ -149,9 +149,19 @@ function validateManifest(manifest, entries) {
   }
 }
 
+async function moveFile(source, destination) {
+  try {
+    await fsp.rename(source, destination);
+  } catch (error) {
+    if (error.code !== 'EXDEV') throw error;
+    await fsp.copyFile(source, destination, fs.constants.COPYFILE_EXCL);
+    await fsp.unlink(source);
+  }
+}
+
 async function replaceStorageFiles(stageDir, hashes) {
   await fsp.mkdir(config.storageDir, { recursive: true });
-  const rollbackDir = path.join(path.dirname(config.storageDir), `.storage-rollback-${crypto.randomUUID()}`);
+  const rollbackDir = path.join(config.storageDir, `.storage-rollback-${crypto.randomUUID()}`);
   await fsp.mkdir(rollbackDir, { recursive: true });
   const existing = (await fsp.readdir(config.storageDir)).filter(name => HASH_PATTERN.test(name));
   const installed = [];
@@ -166,7 +176,7 @@ async function replaceStorageFiles(stageDir, hashes) {
       movedOld.push(hash);
     }
     for (const hash of hashes) {
-      await fsp.rename(path.join(stageDir, hash), path.join(config.storageDir, hash));
+      await moveFile(path.join(stageDir, hash), path.join(config.storageDir, hash));
       installed.push(hash);
     }
   } catch (error) {

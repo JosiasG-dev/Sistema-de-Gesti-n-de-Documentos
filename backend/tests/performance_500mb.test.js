@@ -157,29 +157,30 @@ describe('10. Pruebas de Rendimiento, Escala (10k docs / 100 usuarios / 30 sesio
   });
 
   after(async () => {
-    if (tempLargePath) {
-      await fsp.unlink(tempLargePath).catch(() => {});
-    }
-    if (largeFileId) {
-      await db.execute('DELETE FROM files WHERE id = ?', [largeFileId]).catch(() => {});
-    }
-    if (largeFileHash) {
-      const stillUsed = await db.queryOne('SELECT id FROM file_versions WHERE sha256_hash = ?', [largeFileHash]);
-      if (!stillUsed) {
-        await StorageService.deleteBlob(largeFileHash).catch(() => {});
+    try {
+      if (tempLargePath) {
+        await fsp.unlink(tempLargePath).catch(() => {});
       }
+      if (largeFileId) {
+        await db.execute('DELETE FROM files WHERE id = ?', [largeFileId]).catch(() => {});
+      }
+      if (largeFileHash) {
+        await StorageService.removeIfUnreferenced(largeFileHash).catch(() => {});
+      }
+      if (createdFolderIds.length) {
+        await db.execute('DELETE FROM files WHERE folder_id = ANY(?::int[])', [createdFolderIds]).catch(() => {});
+        await db.execute('DELETE FROM folders WHERE id = ANY(?::int[])', [createdFolderIds]).catch(() => {});
+      }
+      if (createdUserIds.length) {
+        await db.execute('DELETE FROM users WHERE id = ANY(?::int[])', [createdUserIds]).catch(() => {});
+      }
+    } finally {
+      if (server) {
+        server.closeAllConnections?.();
+        await new Promise(resolve => server.close(resolve));
+      }
+      await closeDatabase().catch(() => {});
     }
-    if (createdFolderIds.length) {
-      await db.execute('DELETE FROM files WHERE folder_id = ANY(?::int[])', [createdFolderIds]).catch(() => {});
-      await db.execute('DELETE FROM folders WHERE id = ANY(?::int[])', [createdFolderIds]).catch(() => {});
-    }
-    if (createdUserIds.length) {
-      await db.execute('DELETE FROM users WHERE id = ANY(?::int[])', [createdUserIds]).catch(() => {});
-    }
-    if (server) {
-      await new Promise(resolve => server.close(resolve));
-    }
-    await closeDatabase();
   });
 
   test('10.1 Subida y descarga por streaming de archivo real de 500 MB con integridad SHA-256 y RAM acotada', async () => {

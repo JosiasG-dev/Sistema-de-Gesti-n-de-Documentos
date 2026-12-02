@@ -5,7 +5,7 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-document_management}
       POSTGRES_USER: ${DB_BOOTSTRAP_USER:-document_admin}
-      POSTGRES_PASSWORD: ${DB_BOOTSTRAP_PASSWORD:?Set a unique DB_BOOTSTRAP_PASSWORD in the project .env file}
+      POSTGRES_PASSWORD: ${DB_BOOTSTRAP_PASSWORD:?Defina DB_BOOTSTRAP_PASSWORD en el archivo .env}
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
@@ -14,7 +14,8 @@ services:
       test: ["CMD-SHELL", "pg_isready -U ${DB_BOOTSTRAP_USER:-document_admin} -d ${DB_NAME:-document_management}"]
       interval: 5s
       timeout: 5s
-      retries: 10
+      retries: 12
+      start_period: 10s
 
   db-roles:
     image: postgres:16-alpine
@@ -27,11 +28,11 @@ services:
       PGPORT: 5432
       PGDATABASE: ${DB_NAME:-document_management}
       PGUSER: ${DB_BOOTSTRAP_USER:-document_admin}
-      PGPASSWORD: ${DB_BOOTSTRAP_PASSWORD:?Set a unique DB_BOOTSTRAP_PASSWORD in the project .env file}
+      PGPASSWORD: ${DB_BOOTSTRAP_PASSWORD:?Defina DB_BOOTSTRAP_PASSWORD en el archivo .env}
       DB_USER: ${DB_USER:-document_runtime}
-      DB_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in the project .env file}
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD en el archivo .env}
       DB_MIGRATION_USER: ${DB_MIGRATION_USER:-document_migrator}
-      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:?Set a unique DB_MIGRATION_PASSWORD in the project .env file}
+      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:?Defina DB_MIGRATION_PASSWORD en el archivo .env}
       DB_LEGACY_OWNER: ${DB_LEGACY_OWNER:-}
     volumes:
       - ./backend/src/db/setup-roles.sql:/setup-roles.sql:ro
@@ -41,8 +42,109 @@ services:
     image: axllent/mailpit:latest
     restart: unless-stopped
     ports:
-      - "${MAILPIT_SMTP_PORT:-1025}:1025"
-      - "${MAILPIT_UI_PORT:-8025}:8025"
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      db-roles:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: 4000
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET (minimo 32 caracteres) en el archivo .env}
+      JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-8h}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-document_management}
+      DB_USER: ${DB_USER:-document_runtime}
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD en el archivo .env}
+      DB_MIGRATION_USER: ${DB_MIGRATION_USER:-document_migrator}
+      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:?Defina DB_MIGRATION_PASSWORD en el archivo .env}
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:3000,http://localhost:4000}
+      MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-500}
+      STORAGE_DIR: /app/storage
+      STORAGE_TEMP_DIR: /app/storage/tmp
+      BACKUPS_DIR: /app/backups
+      LOCK_TIMEOUT_MINUTES: ${LOCK_TIMEOUT_MINUTES:-30}
+      TRASH_RETENTION_DAYS: ${TRASH_RETENTION_DAYS:-30}
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      SMTP_SECURE: ${SMTP_SECURE:-false}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-Documentos <no-reply@localhost>}
+      AUTO_SEED_ON_EMPTY: ${AUTO_SEED_ON_EMPTY:-true}
+      SEED_PASSWORD: ${SEED_PASSWORD:-}
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-4000}:4000"
+    volumes:
+      - storage_data:/app/storage
+      - storage_tmp_data:/app/storage/tmp
+      - backups_data:/app/backups
+    healthcheck:
+      test: ["CMD-SHELL", "node -e \"fetch('http://127.0.0.1:4000/api/v1/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))\""]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:80/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  backend-test:
+    profiles: ["test"]
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: test
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: test
+      JWT_SECRET: ${JWT_SECRET:?Defina JWT_SECRET en el archivo .env}
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: document_management_test
+      DB_USER: ${DB_USER:-document_runtime}
+      DB_PASSWORD: ${DB_PASSWORD:?Defina DB_PASSWORD en el archivo .env}
+      DB_MIGRATION_USER: ${DB_MIGRATION_USER:-document_migrator}
+      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:?Defina DB_MIGRATION_PASSWORD en el archivo .env}
+      STORAGE_DIR: /tmp/storage-test
+      STORAGE_TEMP_DIR: /tmp/storage-test/tmp
+      BACKUPS_DIR: /tmp/backups-test
+      SMTP_HOST: mailpit
+      SMTP_PORT: 1025
+      CORS_ORIGIN: http://localhost:3000,http://localhost:4000
+    command: ["npm", "test"]
 
 volumes:
   postgres_data:
+  storage_data:
+  storage_tmp_data:
+  backups_data:
