@@ -5,11 +5,11 @@ Aplicación web para administrar carpetas y documentos, conservar su historial d
 ## Funcionalidades principales
 
 - Inicio de sesión con roles de administración, edición, revisión y consulta.
-- Organización de documentos en carpetas jerárquicas y permisos heredados.
-- Subidas en streaming, bloqueo de edición e historial inmutable de versiones.
+- Organización de documentos en carpetas jerárquicas (crear, renombrar, mover y enviar a papelera), traslado de archivos y permisos heredados.
+- Subidas en streaming (hasta 500 MB), bloqueo de edición e historial inmutable de versiones.
 - Comentarios, menciones, etiquetas, revisiones opcionales y notificaciones.
 - Búsqueda por metadatos y texto, vistas previas autenticadas y enlaces compartidos con vencimiento.
-- Papelera, bitácora append-only y respaldos/restauración coordinados de PostgreSQL y binarios.
+- Panel administrativo completo (usuarios, permisos, bitácora append-only paginada, respaldos y configuración) y selector persistente de tema claro/oscuro por usuario.
 - Interfaz web React accesible, progreso de carga real y API documentada con OpenAPI/Swagger.
 
 ## Tecnologías
@@ -33,7 +33,7 @@ Aplicación web para administrar carpetas y documentos, conservar su historial d
 
 ## Instalación local en Windows
 
-Desde PowerShell, en la carpeta del proyecto:
+Desde PowerShell, en la carpeta del proyecto (si PowerShell bloquea `npm.ps1` por `ExecutionPolicy`, use `npm.cmd` en lugar de `npm`):
 
 1. Copie la configuración de ejemplo para Docker Compose y para el backend:
 

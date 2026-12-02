@@ -196,9 +196,10 @@ Conforme a las indicaciones del documento oficial del proyecto, el equipo de des
    - El aprovisionamiento inicial de roles se ejecuta con `docker compose run --rm db-roles`. En una base existente, configure `DB_BOOTSTRAP_USER` con el administrador de PostgreSQL existente y `DB_LEGACY_OWNER` con el propietario anterior antes de ejecutarlo.
 3. **Almacenamiento Direccionable por Hash (CAS):**
    - Responde directamente al requerimiento 5.5 ("Los archivos se nombran utilizando el hash de su contenido... permite detectar archivos duplicados"). Se logra deduplicación física automática y verificación de integridad criptográfica SHA-256.
-4. **Seguridad y Criptografía:**
+4. **Seguridad, Criptografía y Almacenamiento de Sesión:**
    - Hasheo de contraseñas con **bcrypt** (salt rounds 10), cumpliendo el estándar del requerimiento 8.1.
-   - Autenticación mediante **JWT** con tiempo de vida configurable (8 horas) y verificación en cada endpoint protegido.
+   - Autenticación mediante **JWT** (`HS256`, duración configurable de `8h`) enviada en cabecera `Authorization: Bearer` y verificación en cada endpoint protegido, junto con cabecera anti-CSRF `X-Requested-With: XMLHttpRequest` en mutaciones y Helmet CSP (`script-src 'self'`).
+   - **Evaluación `localStorage` vs cookie `HttpOnly`:** Actualmente la SPA conserva el token en `localStorage` (`frontend/src/api.ts`), lo que simplifica el despliegue SPA desacoplado (`localhost:3000` → `localhost:4000`) y permite progreso de subida XHR sin exponer cookies entre puertos distintos, aunque un fallo XSS permitiría leer el token. Para un entorno productivo bajo un mismo dominio con HTTPS, la migración recomendada consiste en emitir el JWT en una cookie `HttpOnly; Secure; SameSite=Strict` y mantener validación CSRF dedicada.
 5. **Auditoría Append-Only (Solo Inserción):**
    - El esquema y la capa de servicios no exponen ninguna instrucción de actualización ni eliminación sobre la tabla `audit_logs`, garantizando trazabilidad legal y forense íntegra (RF-11, Sec 5.8).
 
@@ -228,9 +229,11 @@ La API se encuentra documentada bajo la especificación OpenAPI 3.0:
 | `DELETE` | `/api/v1/permissions/:id` | Revocar permiso de carpeta | RF-12 |
 | `GET` | `/api/v1/files/assigned/reviews` | Listar documentos asignados al revisor actual | RF-16 |
 | `PUT` | `/api/v1/files/:id` | Renombrar o mover archivo (sin crear versión nueva) | RF-03 |
-| `GET` | `/api/v1/system/config` | Consultar configuración operativa del sistema (Admin) | Sec. 7 |
+| `GET` | `/api/v1/system/config` | Consultar configuración operativa, métricas, distribución de roles, documentos recientes y actividad reciente (Admin) | Sec. 7 |
 | `GET` | `/api/v1/folders` | Exploración de la jerarquía de carpetas | RF-04 |
 | `POST` | `/api/v1/folders` | Creación de carpeta | RF-04 |
+| `PUT` | `/api/v1/folders/:id` | Renombrar o mover carpeta dentro de la jerarquía (validando ciclos) | RF-04 |
+| `DELETE` | `/api/v1/folders/:id` | Envío recursivo de carpeta y archivos a la papelera | RF-04, RF-10 |
 | `GET` | `/api/v1/files` | Listado de archivos por carpeta | RF-03 |
 | `POST` | `/api/v1/files` | Subida de archivo nuevo (Versión 1 inicial) | RF-03, RF-05 |
 | `GET` | `/api/v1/files/:id/versions` | Historial cronológico de versiones | RF-06, RF-07 |

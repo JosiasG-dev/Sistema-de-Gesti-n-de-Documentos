@@ -99,7 +99,17 @@ function formatObjectLabel(log: AuditLog, resourceName: string | null): string {
 
 export function AdminPanel({ tab, setTab, currentUser, showToast, onOpenExplorer }: AdminPanelProps) {
   // Overview & System config state
-  const [systemInfo, setSystemInfo] = useState<{ configuration: any; summary: any } | null>(null);
+  const [systemInfo, setSystemInfo] = useState<{
+    configuration: any;
+    summary: any;
+    roleBreakdown?: Array<{ role: UserRole; total: number; active: number }>;
+    recentActivity?: AuditLog[];
+    recentFiles?: Array<{
+      id: number; name: string; updated_at: string; review_status: string;
+      folder_name: string | null; version_number: number | null; size_bytes: number | null; author_name: string | null;
+    }>;
+    latestBackup?: BackupItem & { created_by_name?: string | null } | null;
+  } | null>(null);
   const [systemLoading, setSystemLoading] = useState(false);
   const [systemError, setSystemError] = useState<string | null>(null);
 
@@ -479,7 +489,7 @@ export function AdminPanel({ tab, setTab, currentUser, showToast, onOpenExplorer
             </div>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '16px', marginBottom: '24px' }}>
             {[
               { title: 'Gestión de Usuarios y Roles', desc: 'Crear cuentas, editar datos, cambiar roles y activar o desactivar accesos.', target: 'users' as AdminTab, btn: 'Administrar usuarios' },
               { title: 'Permisos por Carpeta y Usuario', desc: 'Definir accesos de lectura, escritura, administración y descarga de historial.', target: 'permissions' as AdminTab, btn: 'Gestionar permisos' },
@@ -505,6 +515,108 @@ export function AdminPanel({ tab, setTab, currentUser, showToast, onOpenExplorer
               </div>
             ))}
           </div>
+
+          {systemInfo && (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px' }}>
+              {/* Role breakdown & Latest Backup */}
+              <div style={{ ...cardStyle, padding: '18px' }}>
+                <h3 style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-main)', marginBottom: '12px' }}>
+                  Distribución de Roles y Último Respaldo
+                </h3>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginBottom: '16px' }}>
+                  {(systemInfo.roleBreakdown || []).length === 0 ? (
+                    <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Sin roles registrados.</span>
+                  ) : (
+                    (systemInfo.roleBreakdown || []).map(rb => (
+                      <div key={rb.role} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.84rem', padding: '6px 10px', borderRadius: '6px', backgroundColor: 'var(--bg-surface-alt)' }}>
+                        <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{ROLE_LABELS[rb.role] || rb.role}</span>
+                        <span style={{ color: 'var(--text-muted)' }}>{rb.active} activos / {rb.total} total</span>
+                      </div>
+                    ))
+                  )}
+                </div>
+                <div style={{ borderTop: '1px solid var(--border)', paddingTop: '12px' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--text-muted)', marginBottom: '4px' }}>Estado del último respaldo</div>
+                  {systemInfo.latestBackup ? (
+                    <div style={{ fontSize: '0.83rem', color: 'var(--text-main)' }}>
+                      <span style={{ fontWeight: 600 }}>{systemInfo.latestBackup.filename}</span>{' '}
+                      <span style={{
+                        padding: '1px 7px', borderRadius: '8px', fontSize: '0.72rem', fontWeight: 600,
+                        backgroundColor: systemInfo.latestBackup.status === 'success' ? 'var(--success-bg)' : 'var(--warning-bg)',
+                        color: systemInfo.latestBackup.status === 'success' ? 'var(--success-text)' : 'var(--warning-text)'
+                      }}>
+                        {systemInfo.latestBackup.status}
+                      </span>
+                      <div style={{ fontSize: '0.76rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                        {new Date(systemInfo.latestBackup.created_at).toLocaleString()} · {Math.round((systemInfo.latestBackup.size_bytes || 0) / 1024)} KB
+                      </div>
+                    </div>
+                  ) : (
+                    <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Aún no se ha ejecutado ningún respaldo.</div>
+                  )}
+                </div>
+              </div>
+
+              {/* Recently modified files */}
+              <div style={{ ...cardStyle, padding: '18px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <h3 style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-main)' }}>Documentos Modificados Recientemente</h3>
+                  <button type="button" onClick={onOpenExplorer} style={{ border: 'none', background: 'none', color: 'var(--primary-text)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}>
+                    Abrir explorador
+                  </button>
+                </div>
+                {(systemInfo.recentFiles || []).length === 0 ? (
+                  <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>No hay documentos registrados aún.</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {(systemInfo.recentFiles || []).map(rf => (
+                      <div key={rf.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '10px', fontSize: '0.82rem', borderBottom: '1px solid var(--border)', paddingBottom: '6px' }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, color: 'var(--text-main)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{rf.name}</div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            {rf.folder_name || 'Raíz'} · v{rf.version_number ?? 1} · {rf.author_name || 'Sistema'}
+                          </div>
+                        </div>
+                        <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                          {new Date(rf.updated_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* Recent audit activity */}
+              <div style={{ ...cardStyle, padding: '18px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <h3 style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-main)' }}>Actividad Reciente</h3>
+                  <button type="button" onClick={() => setTab('audit')} style={{ border: 'none', background: 'none', color: 'var(--primary-text)', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}>
+                    Ver bitácora
+                  </button>
+                </div>
+                {(systemInfo.recentActivity || []).length === 0 ? (
+                  <p style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>No hay eventos en bitácora.</p>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                    {(systemInfo.recentActivity || []).map(act => {
+                      const formatted = formatAuditDetail(act.detail);
+                      return (
+                        <div key={act.id} style={{ fontSize: '0.81rem', borderBottom: '1px solid var(--border)', paddingBottom: '6px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                            <span style={{ fontWeight: 600, color: 'var(--text-main)' }}>{act.action}</span>
+                            <span style={{ fontSize: '0.73rem', color: 'var(--text-muted)' }}>{new Date(act.created_at).toLocaleString()}</span>
+                          </div>
+                          <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
+                            {act.user_name || 'Sistema'} · {formatObjectLabel(act, formatted.resourceName)}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -596,6 +708,7 @@ export function AdminPanel({ tab, setTab, currentUser, showToast, onOpenExplorer
                     <th style={{ padding: '12px 16px', color: 'var(--text-secondary)' }}>Correo</th>
                     <th style={{ padding: '12px 16px', color: 'var(--text-secondary)' }}>Rol</th>
                     <th style={{ padding: '12px 16px', color: 'var(--text-secondary)' }}>Estado</th>
+                    <th style={{ padding: '12px 16px', color: 'var(--text-secondary)' }}>Actividad</th>
                     <th style={{ padding: '12px 16px', color: 'var(--text-secondary)', textAlign: 'right' }}>Acciones</th>
                   </tr>
                 </thead>
@@ -623,6 +736,12 @@ export function AdminPanel({ tab, setTab, currentUser, showToast, onOpenExplorer
                           }}>
                             {active ? 'Activo' : 'Inactivo'}
                           </span>
+                        </td>
+                        <td style={{ padding: '12px 16px', fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                          <div>{u.versions_count ?? 0} vers. · {u.audit_count ?? 0} ev.</div>
+                          <div style={{ fontSize: '0.72rem' }}>
+                            {u.last_login_at ? `Últ. acceso: ${new Date(u.last_login_at).toLocaleDateString()}` : 'Sin accesos'}
+                          </div>
                         </td>
                         <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
                           <button

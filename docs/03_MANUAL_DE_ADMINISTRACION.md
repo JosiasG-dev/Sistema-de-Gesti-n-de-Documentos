@@ -12,12 +12,14 @@ El panel de administración es accesible únicamente para usuarios con el rol **
 1. Inicie sesión con su cuenta de administrador (por ejemplo: `admin`).
 2. En la barra superior de navegación, aparecerá visible el botón con el escudo **"Administración"**.
 3. Al hacer clic, se presentarán seis secciones organizadas:
-   - **Panel principal:** Resumen operativo de usuarios, carpetas, documentos, versiones, respaldos, bitácora y accesos directos.
-   - **Usuarios y Roles** (RF-02): Alta, búsqueda, filtrado, edición y activación/desactivación lógica de cuentas.
+   - **Panel principal:** Resumen operativo real desde PostgreSQL con contadores, distribución de roles, estado del último respaldo, documentos modificados recientemente, actividad reciente de bitácora y accesos directos.
+   - **Usuarios y Roles** (RF-02): Alta, búsqueda, filtrado, edición, activación/desactivación lógica de cuentas y resumen básico de actividad (último acceso, versiones publicadas y eventos en bitácora).
    - **Permisos por Carpeta** (RF-12): Gestión de accesos por carpeta y consulta de permisos por usuario (incluyendo control de descarga de versiones anteriores).
    - **Bitácora de Auditoría** (RF-11): Consulta paginada y filtrada de eventos de solo inserción.
    - **Respaldos y Recuperación** (RF-21): Generación manual, descarga ZIP y restauración del sistema.
    - **Configuración:** Parámetros operativos vigentes del sistema (límite de subida, tiempos de bloqueo, retención de papelera, motor de BD y correo).
+
+Además, desde el botón **"Ir a Archivos y Carpetas"** (y en el explorador principal), los usuarios autorizados pueden crear, renombrar, mover y enviar carpetas o documentos a la papelera conservando la trazabilidad.
 
 ---
 

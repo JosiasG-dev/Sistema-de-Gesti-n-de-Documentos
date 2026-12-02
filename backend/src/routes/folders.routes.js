@@ -53,18 +53,27 @@ router.get('/', async (req, res) => {
         WHERE f.is_deleted = 0 ORDER BY f.name
       `)
     : await db.queryAll(parentId === null
-      ? `SELECT f.*, u.full_name AS owner_name FROM folders f
+      ? `SELECT f.*, u.full_name AS owner_name,
+           (SELECT COUNT(*)::int FROM files WHERE folder_id = f.id AND is_deleted = 0) AS files_count,
+           (SELECT COUNT(*)::int FROM folders WHERE parent_id = f.id AND is_deleted = 0) AS subfolders_count
+         FROM folders f
          LEFT JOIN users u ON u.id = f.owner_id
          WHERE f.parent_id IS NULL AND f.is_deleted = 0 ORDER BY f.name`
-      : `SELECT f.*, u.full_name AS owner_name FROM folders f
+      : `SELECT f.*, u.full_name AS owner_name,
+           (SELECT COUNT(*)::int FROM files WHERE folder_id = f.id AND is_deleted = 0) AS files_count,
+           (SELECT COUNT(*)::int FROM folders WHERE parent_id = f.id AND is_deleted = 0) AS subfolders_count
+         FROM folders f
          LEFT JOIN users u ON u.id = f.owner_id
          WHERE f.parent_id = ? AND f.is_deleted = 0 ORDER BY f.name`, parentId === null ? [] : [parentId]);
 
   const permitted = [];
   for (const folder of folders) {
     if (await PermissionService.canAccess(req.user, folder.id, 'read')) {
+      const canWrite = ['admin', 'editor'].includes(req.user.role) &&
+        await PermissionService.canAccess(req.user, folder.id, 'write');
       permitted.push({
         ...folder,
+        can_write: canWrite,
         can_manage: req.user.role === 'admin' ||
           Number(folder.owner_id) === Number(req.user.id) ||
           await PermissionService.canAccess(req.user, folder.id, 'admin')

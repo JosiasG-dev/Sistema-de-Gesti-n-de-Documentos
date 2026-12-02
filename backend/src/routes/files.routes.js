@@ -132,15 +132,27 @@ router.get('/', async (req, res) => {
   const canWriteFolder = ['admin', 'editor'].includes(req.user.role) &&
     await PermissionService.canAccess(req.user, folderId, 'write');
 
-  // Attach tags to files
-  const filesWithTags = await Promise.all(files.map(async file => {
-    const tags = await db.queryAll(`
-      SELECT t.id, t.name, t.color 
-      FROM tags t 
-      JOIN file_tags ft ON t.id = ft.tag_id 
-      WHERE ft.file_id = ?
-    `, [file.id]);
-    return { ...file, tags, can_write: canWriteFolder };
+  // Bulk-fetch tags in a single query to avoid N+1 round-trips at 10k+ scale
+  const tagsByFileId = new Map();
+  if (files.length > 0) {
+    const fileIds = files.map(file => file.id);
+    const tagRows = await db.queryAll(`
+      SELECT ft.file_id, t.id, t.name, t.color
+      FROM tags t
+      JOIN file_tags ft ON t.id = ft.tag_id
+      WHERE ft.file_id = ANY(?::int[])
+    `, [fileIds]);
+    for (const row of tagRows) {
+      const list = tagsByFileId.get(row.file_id) || [];
+      list.push({ id: row.id, name: row.name, color: row.color });
+      tagsByFileId.set(row.file_id, list);
+    }
+  }
+
+  const filesWithTags = files.map(file => ({
+    ...file,
+    tags: tagsByFileId.get(file.id) || [],
+    can_write: canWriteFolder,
   }));
 
   res.json({ files: filesWithTags });

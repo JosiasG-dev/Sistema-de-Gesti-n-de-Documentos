@@ -82,12 +82,24 @@ router.get('/', async (req, res) => {
   `, params);
   const durationMs = Date.now() - startTime;
 
-  const decorated = await Promise.all(results.map(async item => {
-    const tags = await db.queryAll(`
-      SELECT t.id, t.name, t.color
-      FROM tags t JOIN file_tags ft ON t.id = ft.tag_id
-      WHERE ft.file_id = ?
-    `, [item.id]);
+  const tagsByFileId = new Map();
+  if (results.length > 0) {
+    const resultIds = results.map(item => item.id);
+    const tagRows = await db.queryAll(`
+      SELECT ft.file_id, t.id, t.name, t.color
+      FROM tags t
+      JOIN file_tags ft ON t.id = ft.tag_id
+      WHERE ft.file_id = ANY(?::int[])
+    `, [resultIds]);
+    for (const row of tagRows) {
+      const list = tagsByFileId.get(row.file_id) || [];
+      list.push({ id: row.id, name: row.name, color: row.color });
+      tagsByFileId.set(row.file_id, list);
+    }
+  }
+
+  const decorated = results.map(item => {
+    const tags = tagsByFileId.get(item.id) || [];
     let contentSnippet = null;
     if (query && item.matched_content) {
       const content = item.matched_content.toLowerCase();
@@ -101,7 +113,7 @@ router.get('/', async (req, res) => {
     }
     const { matched_content: _matchedContent, ...result } = item;
     return { ...result, tags, contentSnippet };
-  }));
+  });
 
   res.json({ total: decorated.length, durationMs, results: decorated });
 });

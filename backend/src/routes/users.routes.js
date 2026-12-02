@@ -57,10 +57,30 @@ router.get('/', async (req, res) => {
   }
 
   const users = await db.queryAll(`
-    SELECT id, username, email, full_name, role, is_active, theme_preference, created_at, updated_at
-    FROM users
-    WHERE ${conditions.join(' AND ')}
-    ORDER BY created_at DESC, id DESC
+    SELECT
+      u.id, u.username, u.email, u.full_name, u.role, u.is_active, u.theme_preference, u.created_at, u.updated_at,
+      login_stats.last_login_at,
+      COALESCE(ver_stats.versions_count, 0)::int AS versions_count,
+      COALESCE(audit_stats.audit_count, 0)::int AS audit_count
+    FROM users u
+    LEFT JOIN (
+      SELECT user_id, MAX(created_at) AS last_login_at
+      FROM audit_logs
+      WHERE action = 'AUTH_LOGIN'
+      GROUP BY user_id
+    ) login_stats ON login_stats.user_id = u.id
+    LEFT JOIN (
+      SELECT author_id, COUNT(*)::int AS versions_count
+      FROM file_versions
+      GROUP BY author_id
+    ) ver_stats ON ver_stats.author_id = u.id
+    LEFT JOIN (
+      SELECT user_id, COUNT(*)::int AS audit_count
+      FROM audit_logs
+      GROUP BY user_id
+    ) audit_stats ON audit_stats.user_id = u.id
+    WHERE ${conditions.map(c => c.replace(/\b(full_name|username|email|role|is_active)\b/g, 'u.$1')).join(' AND ')}
+    ORDER BY u.created_at DESC, u.id DESC
   `, params);
   res.json({ users });
 });

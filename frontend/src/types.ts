@@ -13,6 +13,9 @@ export interface User {
   themePreference?: ThemeMode;
   theme_preference?: ThemeMode;
   created_at?: string;
+  last_login_at?: string | null;
+  versions_count?: number;
+  audit_count?: number;
 }
 
 export interface Tag {
@@ -27,6 +30,7 @@ export interface Folder {
   parent_id: number | null;
   owner_name?: string;
   owner_id?: number;
+  can_write?: boolean;
   can_manage?: boolean;
   subfolders_count?: number;
   files_count?: number;

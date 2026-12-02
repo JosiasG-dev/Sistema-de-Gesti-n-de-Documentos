@@ -44,6 +44,7 @@ export default function App() {
   const [showLoginModal, setShowLoginModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
+  const [editingFolder, setEditingFolder] = useState<Folder | null>(null);
   const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
   const [renamingFile, setRenamingFile] = useState<{ id: number; name: string } | null>(null);
   const [previewFile, setPreviewFile] = useState<{ id: number; name: string; mimeType?: string } | null>(null);
@@ -794,7 +795,7 @@ export default function App() {
                           }}
                         >
                           <FolderIcon size={24} style={{ color: 'var(--primary)', flexShrink: 0 }} />
-                          <div style={{ overflow: 'hidden' }}>
+                          <div style={{ overflow: 'hidden', flex: 1 }}>
                             <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {f.name}
                             </div>
@@ -802,19 +803,57 @@ export default function App() {
                               {f.files_count ?? 0} archivos
                             </div>
                           </div>
-                          {f.can_manage && (
-                            <button
-                              onClick={event => {
-                                event.stopPropagation();
-                                setFolderAccessId(f.id);
-                              }}
-                              aria-label={`Administrar acceso a ${f.name}`}
-                              title="Administrar quién puede acceder"
-                              style={{ marginLeft: 'auto', border: '1px solid var(--border-strong)', borderRadius: '6px', background: 'var(--bg-surface-alt)', padding: '6px', color: 'var(--text-secondary)', cursor: 'pointer', flexShrink: 0 }}
-                            >
-                              <Shield size={15} />
-                            </button>
-                          )}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto', flexShrink: 0 }}>
+                            {(f.can_write || currentUser?.role === 'admin') && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={event => {
+                                    event.stopPropagation();
+                                    setEditingFolder(f);
+                                  }}
+                                  aria-label={`Renombrar o mover carpeta ${f.name}`}
+                                  title="Renombrar o mover carpeta"
+                                  style={{ border: '1px solid var(--border-strong)', borderRadius: '6px', background: 'var(--bg-surface-alt)', padding: '6px', color: 'var(--text-secondary)', cursor: 'pointer' }}
+                                >
+                                  <Edit3 size={14} />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={async event => {
+                                    event.stopPropagation();
+                                    if (!window.confirm(`¿Enviar la carpeta "${f.name}" y su contenido a la papelera?`)) return;
+                                    try {
+                                      await api.folders.delete(f.id);
+                                      showToast('Carpeta enviada a la papelera.');
+                                      loadFolder(currentFolderId);
+                                    } catch (err: any) {
+                                      showToast(err.message || 'No se pudo eliminar la carpeta.', 'error');
+                                    }
+                                  }}
+                                  aria-label={`Eliminar carpeta ${f.name}`}
+                                  title="Enviar carpeta a papelera"
+                                  style={{ border: '1px solid var(--danger-border)', borderRadius: '6px', background: 'var(--danger-bg)', padding: '6px', color: 'var(--danger-text)', cursor: 'pointer' }}
+                                >
+                                  <Trash2 size={14} />
+                                </button>
+                              </>
+                            )}
+                            {f.can_manage && (
+                              <button
+                                type="button"
+                                onClick={event => {
+                                  event.stopPropagation();
+                                  setFolderAccessId(f.id);
+                                }}
+                                aria-label={`Administrar acceso a ${f.name}`}
+                                title="Administrar quién puede acceder"
+                                style={{ border: '1px solid var(--border-strong)', borderRadius: '6px', background: 'var(--bg-surface-alt)', padding: '6px', color: 'var(--text-secondary)', cursor: 'pointer' }}
+                              >
+                                <Shield size={14} />
+                              </button>
+                            )}
+                          </div>
                         </div>
                       ))}
                     </div>
@@ -1182,6 +1221,19 @@ export default function App() {
           onCreateSuccess={() => {
             setShowNewFolderModal(false);
             showToast('Carpeta creada con éxito.');
+            loadFolder(currentFolderId);
+          }}
+        />
+      )}
+
+      {/* Rename / Move Folder Modal */}
+      {editingFolder && (
+        <EditFolderModal
+          folder={editingFolder}
+          onClose={() => setEditingFolder(null)}
+          onSaved={() => {
+            setEditingFolder(null);
+            showToast('Carpeta actualizada.');
             loadFolder(currentFolderId);
           }}
         />
@@ -1645,6 +1697,87 @@ function NewFolderModal({ parentId, onClose, onCreateSuccess }: { parentId: numb
   );
 }
 
+function EditFolderModal({ folder, onClose, onSaved }: { folder: Folder; onClose: () => void; onSaved: () => void }) {
+  const [name, setName] = useState(folder.name);
+  const [parentId, setParentId] = useState<string>(folder.parent_id === null ? '' : String(folder.parent_id));
+  const [folderTree, setFolderTree] = useState<Folder[]>([]);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    api.folders.list(null, true).then(data => {
+      setFolderTree((data.folders || []).filter((item: Folder) => item.id !== folder.id));
+    }).catch(() => {});
+  }, [folder.id]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = name.trim();
+    if (!trimmed) {
+      setErrorMessage('El nombre de la carpeta no puede estar vacío.');
+      return;
+    }
+    setSubmitting(true);
+    setErrorMessage(null);
+    try {
+      await api.folders.update(folder.id, trimmed, parentId === '' ? null : Number(parentId));
+      onSaved();
+    } catch (err: any) {
+      setErrorMessage(err.message || 'No se pudo actualizar la carpeta.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="edit-folder-title" style={{
+      position: 'fixed', inset: 0, backgroundColor: 'var(--bg-overlay)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: '16px'
+    }}>
+      <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '440px', padding: '24px', boxShadow: 'var(--shadow-lg)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+          <h3 id="edit-folder-title" style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>Renombrar o mover carpeta</h3>
+          <button type="button" onClick={onClose} aria-label="Cerrar" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
+        </div>
+        <form onSubmit={handleSubmit}>
+          <div style={{ marginBottom: '12px' }}>
+            <label htmlFor="edit-folder-name" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>Nombre de la carpeta</label>
+            <input
+              id="edit-folder-name"
+              type="text"
+              required
+              value={name}
+              onChange={e => setName(e.target.value)}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
+            />
+          </div>
+          <div style={{ marginBottom: '14px' }}>
+            <label htmlFor="edit-folder-parent" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>Ubicación (carpeta padre)</label>
+            <select
+              id="edit-folder-parent"
+              value={parentId}
+              onChange={e => setParentId(e.target.value)}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
+            >
+              <option value="">Raíz (Inicio)</option>
+              {folderTree.map(item => (
+                <option key={item.id} value={item.id}>{item.name}</option>
+              ))}
+            </select>
+          </div>
+          {errorMessage && <p role="alert" style={{ color: 'var(--danger-text)', fontSize: '0.82rem', marginBottom: '10px' }}>{errorMessage}</p>}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+            <button type="button" onClick={onClose} style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', cursor: 'pointer' }}>Cancelar</button>
+            <button type="submit" disabled={submitting} style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>
+              {submitting ? 'Guardando...' : 'Guardar cambios'}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
 function RenameFileModal({ file, onClose, onRenamed }: { file: { id: number; name: string }; onClose: () => void; onRenamed: () => void }) {
   const [newName, setNewName] = useState(file.name);
   const [submitting, setSubmitting] = useState(false);
@@ -1718,9 +1851,12 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
   const [tagCatalog, setTagCatalog] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'timeline' | 'diff' | 'comments' | 'review' | 'tags'>('timeline');
 
-  // Rename inline state
+  // Rename / move inline state
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState('');
+  const [isMoving, setIsMoving] = useState(false);
+  const [moveFolderId, setMoveFolderId] = useState('');
+  const [availableFolders, setAvailableFolders] = useState<Folder[]>([]);
 
   // New version form
   const [showNewVersionBox, setShowNewVersionBox] = useState(false);
@@ -1758,17 +1894,20 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
 
   const loadData = async () => {
     try {
-      const [fileData, verData, commData, reviewData, reviewerData, tagData, directoryData] = await Promise.all([
+      const [fileData, verData, commData, reviewData, reviewerData, tagData, directoryData, folderTreeData] = await Promise.all([
         api.files.get(fileId),
         api.files.getVersions(fileId),
         api.files.getComments(fileId),
         api.files.getReviews(fileId),
         api.users.reviewers(),
         api.tags.list(),
-        api.users.directory()
+        api.users.directory(),
+        api.folders.list(null, true)
       ]);
       setFile(fileData.file);
       setRenameValue(fileData.file.name);
+      setMoveFolderId(fileData.file.folder_id == null ? '' : String(fileData.file.folder_id));
+      setAvailableFolders(folderTreeData.folders || []);
       setVersions(verData.versions || []);
       if (verData.versions.length >= 2) {
         setDiffVA(verData.versions[1].version_number);
@@ -2107,6 +2246,17 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
               </button>
 
               <button
+                type="button"
+                onClick={() => setIsMoving(!isMoving)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
+                  backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer'
+                }}
+              >
+                <FolderIcon size={14} /> Mover
+              </button>
+
+              <button
                 onClick={() => setShowNewVersionBox(!showNewVersionBox)}
                 style={{
                   display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
@@ -2138,6 +2288,47 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
             </>
           )}
         </div>
+
+        {/* Move File Box */}
+        {isMoving && canWrite && (
+          <div style={{ padding: '12px 24px', backgroundColor: 'var(--bg-surface-alt)', borderBottom: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+            <label htmlFor="move-file-folder" style={{ fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-secondary)' }}>Mover a carpeta:</label>
+            <select
+              id="move-file-folder"
+              value={moveFolderId}
+              onChange={e => setMoveFolderId(e.target.value)}
+              style={{ flex: '1 1 220px', maxWidth: '320px', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-strong)', fontSize: '0.83rem' }}
+            >
+              <option value="">Raíz (Inicio)</option>
+              {availableFolders.map(fol => (
+                <option key={fol.id} value={fol.id}>{fol.name}</option>
+              ))}
+            </select>
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  await api.files.update(fileId, { folder_id: moveFolderId === '' ? null : Number(moveFolderId) });
+                  setIsMoving(false);
+                  await loadData();
+                  showToast('Documento movido correctamente.');
+                } catch (err: any) {
+                  showToast(err.message || 'No se pudo mover el documento.', 'error');
+                }
+              }}
+              style={{ padding: '6px 12px', borderRadius: '6px', border: 'none', backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 600, fontSize: '0.82rem', cursor: 'pointer' }}
+            >
+              Confirmar traslado
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsMoving(false)}
+              style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', fontSize: '0.82rem', cursor: 'pointer' }}
+            >
+              Cancelar
+            </button>
+          </div>
+        )}
 
         {/* Share link box */}
         {shareLink && (
