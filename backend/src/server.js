@@ -25,6 +25,7 @@ import backupsRouter from './routes/backups.routes.js';
 import notificationsRouter from './routes/notifications.routes.js';
 import shareRouter from './routes/share.routes.js';
 import tagsRouter from './routes/tags.routes.js';
+import systemRouter from './routes/system.routes.js';
 
 export function createServer() {
   const app = express();
@@ -112,6 +113,7 @@ export function createServer() {
   app.use('/api/v1/notifications', notificationsRouter);
   app.use('/api/v1/shared', shareRouter);
   app.use('/api/v1/tags', tagsRouter);
+  app.use('/api/v1/system', systemRouter);
 
   // Health check endpoint
   app.get('/api/v1/health', (req, res) => {

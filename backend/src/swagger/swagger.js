@@ -130,6 +130,15 @@ const paths = {
   '/auth/logout': {
     post: operation('Autenticación', 'Cerrar sesión y revocar el acceso', { status: 200 })
   },
+  '/auth/preferences': {
+    put: operation('Autenticación', 'Guardar preferencia de tema claro u oscuro del usuario', {
+      body: {
+        type: 'object',
+        required: ['theme_preference'],
+        properties: { theme_preference: { type: 'string', enum: ['light', 'dark'] } }
+      }
+    })
+  },
   '/users/directory': {
     get: operation('Usuarios', 'Consultar el directorio de personas activas')
   },
@@ -137,7 +146,13 @@ const paths = {
     get: operation('Usuarios', 'Consultar las personas revisoras activas')
   },
   '/users': {
-    get: operation('Usuarios', 'Listar usuarios (solo administración)'),
+    get: operation('Usuarios', 'Listar usuarios (solo administración)', {
+      parameters: [
+        query('q', 'Texto de búsqueda por nombre, usuario o correo.'),
+        query('role', 'Filtrar por rol.', { type: 'string', enum: ['admin', 'editor', 'reviewer', 'reader'] }),
+        query('is_active', 'Filtrar por estado activo (1 o 0).', { type: 'string', enum: ['0', '1'] })
+      ]
+    }),
     post: operation('Usuarios', 'Crear un usuario', {
       status: 201,
       body: { $ref: '#/components/schemas/CreateUserRequest' },
@@ -172,6 +187,9 @@ const paths = {
       body: { $ref: '#/components/schemas/FolderRequest' }
     }),
     delete: operation('Carpetas', 'Enviar una carpeta y su contenido a la papelera', { parameters: [id] })
+  },
+  '/files/assigned/reviews': {
+    get: operation('Revisiones', 'Listar documentos asignados para revisión del usuario actual')
   },
   '/files': {
     get: operation('Archivos', 'Listar archivos de una carpeta', {
@@ -297,6 +315,11 @@ const paths = {
   '/trash/{id}': {
     delete: operation('Papelera', 'Eliminar permanentemente un elemento de la papelera', { parameters: [id] })
   },
+  '/permissions/user/{userId}': {
+    get: operation('Permisos', 'Consultar permisos directos, por rol y efectivos de un usuario', {
+      parameters: [pathId('userId')]
+    })
+  },
   '/permissions/folder/{folderId}': {
     get: operation('Permisos', 'Consultar accesos directos y heredados de una carpeta', { parameters: [folderId] })
   },
@@ -310,7 +333,14 @@ const paths = {
   '/permissions/{id}': {
     put: operation('Permisos', 'Cambiar el nivel de acceso asignado', {
       parameters: [permissionId],
-      body: { type: 'object', required: ['access_level'], properties: { access_level: { type: 'string', enum: ['read', 'write', 'admin'] } } }
+      body: {
+        type: 'object',
+        required: ['access_level'],
+        properties: {
+          access_level: { type: 'string', enum: ['read', 'write', 'admin'] },
+          can_download_history: { type: 'boolean' }
+        }
+      }
     }),
     delete: operation('Permisos', 'Quitar un acceso asignado', { parameters: [permissionId] })
   },
@@ -365,10 +395,14 @@ const paths = {
         query('user_id', 'Identificador de la persona.', { type: 'integer' }),
         query('date_from', 'Fecha inicial ISO 8601.', { type: 'string', format: 'date-time' }),
         query('date_to', 'Fecha final ISO 8601.', { type: 'string', format: 'date-time' }),
-        query('limit', 'Cantidad máxima de eventos.', { type: 'integer', minimum: 1, maximum: 1000 }),
+        query('q', 'Texto de búsqueda libre en la bitácora.'),
+        query('limit', 'Cantidad máxima de eventos.', { type: 'integer', minimum: 1, maximum: 200 }),
         query('offset', 'Cantidad de eventos que se omiten.', { type: 'integer', minimum: 0 })
       ]
     })
+  },
+  '/system/config': {
+    get: operation('Sistema', 'Consultar configuración operativa del sistema (solo administración)')
   },
   '/backups': {
     get: operation('Respaldos', 'Listar respaldos disponibles'),
@@ -395,7 +429,7 @@ export const swaggerDocument = {
     { name: 'Versiones' }, { name: 'Bloqueos' }, { name: 'Permisos' }, { name: 'Comentarios' },
     { name: 'Revisiones' }, { name: 'Etiquetas' }, { name: 'Notificaciones' }, { name: 'Búsqueda' },
     { name: 'Enlaces compartidos' }, { name: 'Papelera' }, { name: 'Auditoría' }, { name: 'Respaldos' },
-    { name: 'Estado del servicio' }, { name: 'Documentación' }
+    { name: 'Estado del servicio' }, { name: 'Documentación' }, { name: 'Sistema' }
   ],
   components: {
     securitySchemes: {
@@ -483,7 +517,8 @@ export const swaggerDocument = {
         properties: {
           folder_id: { type: 'integer' }, user_id: { type: 'integer', nullable: true },
           role: { type: 'string', enum: ['admin', 'editor', 'reviewer', 'reader'], nullable: true },
-          access_level: { type: 'string', enum: ['read', 'write', 'admin'] }
+          access_level: { type: 'string', enum: ['read', 'write', 'admin'] },
+          can_download_history: { type: 'boolean', default: true }
         }
       }
     }

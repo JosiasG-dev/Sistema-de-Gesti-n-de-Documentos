@@ -145,6 +145,16 @@ function downloadObjectUrl(objectUrl: string, filename: string) {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }
 
+function cleanParams(params: Record<string, any> = {}): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined && value !== null && String(value) !== '') {
+      search.set(key, String(value));
+    }
+  }
+  return search.toString();
+}
+
 export const api = {
   auth: {
     login: (username: string, password: string) =>
@@ -159,7 +169,12 @@ export const api = {
       }
       return request<{ user: any }>('/auth/me');
     },
-    logout: () => request<{ message: string }>('/auth/logout', { method: 'POST' })
+    logout: () => request<{ message: string }>('/auth/logout', { method: 'POST' }),
+    updatePreferences: (theme_preference: 'light' | 'dark') =>
+      request<{ message: string; themePreference: 'light' | 'dark' }>('/auth/preferences', {
+        method: 'PUT',
+        body: JSON.stringify({ theme_preference })
+      })
   },
   folders: {
     list: (parentId: number | null = null, tree = false) =>
@@ -181,6 +196,8 @@ export const api = {
   files: {
     list: (folderId: number | null = null) =>
       request<{ files: any[] }>(`/files?folder_id=${folderId ?? 'null'}`),
+    assignedReviews: () =>
+      request<{ files: any[] }>('/files/assigned/reviews'),
     get: (id: number) => request<{ file: any }>(`/files/${id}`),
     upload: (formData: FormData, onProgress?: (percent: number) => void) =>
       uploadWithProgress<{ message: string; file: any }>('/files', formData, onProgress),
@@ -252,7 +269,7 @@ export const api = {
     }
   },
   search: (params: { q?: string; extension?: string; author?: string; tag?: string; date_from?: string; date_to?: string }) => {
-    const qs = new URLSearchParams(params as any).toString();
+    const qs = cleanParams(params);
     return request<{ total: number; durationMs: number; results: any[] }>(`/search?${qs}`);
   },
   trash: {
@@ -262,7 +279,10 @@ export const api = {
     empty: () => request<{ message: string }>('/trash', { method: 'DELETE' })
   },
   users: {
-    list: () => request<{ users: any[] }>('/users'),
+    list: (params?: { q?: string; role?: string; is_active?: string }) => {
+      const qs = cleanParams(params || {});
+      return request<{ users: any[] }>(`/users${qs ? `?${qs}` : ''}`);
+    },
     directory: () => request<{ users: any[] }>('/users/directory'),
     reviewers: () => request<{ reviewers: any[] }>('/users/reviewers'),
     create: (data: any) => request<{ user: any; message: string }>('/users', { method: 'POST', body: JSON.stringify(data) }),
@@ -271,8 +291,10 @@ export const api = {
   },
   permissions: {
     getFolder: (folderId: number) => request<{ folder: any; permissions: any[] }>(`/permissions/folder/${folderId}`),
+    getUser: (userId: number) => request<{ user: any; explicitGrants: any[]; effectiveFolders: any[] }>(`/permissions/user/${userId}`),
     assign: (data: any) => request<{ message: string; permissionId: number }>('/permissions', { method: 'POST', body: JSON.stringify(data) }),
-    update: (id: number, access_level: string) => request<any>(`/permissions/${id}`, { method: 'PUT', body: JSON.stringify({ access_level }) }),
+    update: (id: number, access_level: string, can_download_history?: boolean) =>
+      request<any>(`/permissions/${id}`, { method: 'PUT', body: JSON.stringify({ access_level, can_download_history }) }),
     revoke: (id: number) => request<{ message: string }>(`/permissions/${id}`, { method: 'DELETE' })
   },
   tags: {
@@ -284,9 +306,9 @@ export const api = {
     unassign: (fileId: number, tagId: number) => request<any>(`/tags/files/${fileId}/${tagId}`, { method: 'DELETE' })
   },
   audit: {
-    list: (params: { action?: string; limit?: number; offset?: number }) => {
-      const qs = new URLSearchParams(params as any).toString();
-      return request<{ total: number; logs: any[] }>(`/audit?${qs}`);
+    list: (params: { action?: string; user_id?: string | number; date_from?: string; date_to?: string; q?: string; limit?: number; offset?: number }) => {
+      const qs = cleanParams(params);
+      return request<{ total: number; limit: number; offset: number; actions: string[]; logs: any[] }>(`/audit?${qs}`);
     }
   },
   backups: {
@@ -301,5 +323,8 @@ export const api = {
     list: () => request<{ notifications: any[]; unreadCount: number }>('/notifications'),
     markAsRead: (id: number) => request<any>(`/notifications/${id}/read`, { method: 'PUT' }),
     markAllAsRead: () => request<any>('/notifications/read-all', { method: 'PUT' })
+  },
+  system: {
+    config: () => request<{ configuration: any; summary: any }>('/system/config')
   }
 };

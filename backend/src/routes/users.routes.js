@@ -5,6 +5,8 @@ import { authenticate, requireRole } from '../middleware/auth.js';
 import { logAudit } from '../middleware/audit.js';
 
 const router = express.Router();
+const VALID_ROLES = ['admin', 'editor', 'reviewer', 'reader'];
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 router.use(authenticate);
 
@@ -31,14 +33,35 @@ router.use(requireRole('admin'));
 
 /**
  * @route GET /api/v1/users
- * @desc Listar todos los usuarios
+ * @desc Listar y buscar usuarios (RF-02)
  */
 router.get('/', async (req, res) => {
+  const { q, role, is_active } = req.query;
+  const conditions = ['1=1'];
+  const params = [];
+
+  if (typeof q === 'string' && q.trim() !== '') {
+    const term = `%${q.trim()}%`;
+    conditions.push('(full_name ILIKE ? OR username ILIKE ? OR email ILIKE ?)');
+    params.push(term, term, term);
+  }
+
+  if (typeof role === 'string' && VALID_ROLES.includes(role)) {
+    conditions.push('role = ?');
+    params.push(role);
+  }
+
+  if (is_active === '0' || is_active === '1') {
+    conditions.push('is_active = ?');
+    params.push(Number.parseInt(is_active, 10));
+  }
+
   const users = await db.queryAll(`
-    SELECT id, username, email, full_name, role, is_active, created_at, updated_at
+    SELECT id, username, email, full_name, role, is_active, theme_preference, created_at, updated_at
     FROM users
-    ORDER BY created_at DESC
-  `);
+    WHERE ${conditions.join(' AND ')}
+    ORDER BY created_at DESC, id DESC
+  `, params);
   res.json({ users });
 });
 
@@ -49,26 +72,58 @@ router.get('/', async (req, res) => {
 router.post('/', async (req, res) => {
   const { username, email, password, full_name, role } = req.body;
 
-  if (!username || !email || !password || !full_name || !role) {
+  if (!username?.trim() || !email?.trim() || !password || !full_name?.trim() || !role) {
     return res.status(400).json({
       error: 'Campos obligatorios incompletos',
-      message: 'Debe proporcionar nombre de usuario, correo, contraseña, nombre completo y rol.'
+      message: 'Debe proporcionar nombre completo, usuario, correo electrónico, contraseña inicial y rol.'
     });
   }
 
-  const validRoles = ['admin', 'editor', 'reviewer', 'reader'];
-  if (!validRoles.includes(role)) {
+  const normalizedUsername = username.trim();
+  const normalizedEmail = email.trim().toLowerCase();
+  const normalizedFullName = full_name.trim();
+
+  if (!/^[a-zA-Z0-9_.-]{3,50}$/.test(normalizedUsername)) {
+    return res.status(400).json({
+      error: 'Usuario inválido',
+      message: 'El nombre de usuario debe tener entre 3 y 50 caracteres (letras, números, punto, guion o guion bajo).'
+    });
+  }
+
+  if (!EMAIL_REGEX.test(normalizedEmail)) {
+    return res.status(400).json({
+      error: 'Correo inválido',
+      message: 'Ingrese una dirección de correo electrónico válida.'
+    });
+  }
+
+  if (typeof password !== 'string' || password.length < 8) {
+    return res.status(400).json({
+      error: 'Contraseña insegura',
+      message: 'La contraseña debe tener al menos 8 caracteres.'
+    });
+  }
+
+  if (!VALID_ROLES.includes(role)) {
     return res.status(400).json({
       error: 'Rol no válido',
-      message: `El rol debe ser uno de: ${validRoles.join(', ')}.`
+      message: `El rol debe ser uno de: ${VALID_ROLES.join(', ')}.`
     });
   }
 
-  const existing = await db.queryOne('SELECT id FROM users WHERE LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?)', [username.trim(), email.trim()]);
-  if (existing) {
+  const duplicateUsername = await db.queryOne('SELECT id FROM users WHERE LOWER(username) = LOWER(?)', [normalizedUsername]);
+  if (duplicateUsername) {
     return res.status(409).json({
       error: 'Usuario existente',
-      message: 'El nombre de usuario o correo electrónico ya se encuentra registrado.'
+      message: 'Ya existe una cuenta registrada con ese nombre de usuario.'
+    });
+  }
+
+  const duplicateEmail = await db.queryOne('SELECT id FROM users WHERE LOWER(email) = LOWER(?)', [normalizedEmail]);
+  if (duplicateEmail) {
+    return res.status(409).json({
+      error: 'Correo existente',
+      message: 'Ya existe una cuenta registrada con ese correo electrónico.'
     });
   }
 
@@ -77,7 +132,7 @@ router.post('/', async (req, res) => {
   const insert = await db.execute(`
     INSERT INTO users (username, email, password_hash, full_name, role, is_active)
     VALUES (?, ?, ?, ?, ?, 1)
-  `, [username.trim(), email.trim().toLowerCase(), passwordHash, full_name.trim(), role]);
+  `, [normalizedUsername, normalizedEmail, passwordHash, normalizedFullName, role]);
 
   const newId = insert.lastInsertRowid;
 
@@ -87,7 +142,7 @@ router.post('/', async (req, res) => {
     action: 'USER_CREATE',
     objectType: 'user',
     objectId: newId,
-    detail: { username, email, role, full_name },
+    detail: { username: normalizedUsername, email: normalizedEmail, role, full_name: normalizedFullName },
     req
   });
 
@@ -95,21 +150,27 @@ router.post('/', async (req, res) => {
     message: 'Usuario creado exitosamente.',
     user: {
       id: newId,
-      username,
-      email,
-      fullName: full_name,
+      username: normalizedUsername,
+      email: normalizedEmail,
+      fullName: normalizedFullName,
+      full_name: normalizedFullName,
       role,
-      isActive: 1
+      isActive: 1,
+      is_active: 1
     }
   });
 });
 
 /**
  * @route PUT /api/v1/users/:id
- * @desc Actualizar usuario (rol, nombre, estado, contraseña opcional) (RF-02)
+ * @desc Actualizar usuario (rol, nombre, correo, estado, contraseña opcional) (RF-02)
  */
 router.put('/:id', async (req, res) => {
-  const userId = req.params.id;
+  const userId = Number.parseInt(req.params.id, 10);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    return res.status(400).json({ error: 'Identificador de usuario no válido.' });
+  }
+
   const { email, full_name, role, is_active, password } = req.body;
 
   const existing = await db.queryOne('SELECT * FROM users WHERE id = ?', [userId]);
@@ -117,21 +178,95 @@ router.put('/:id', async (req, res) => {
     return res.status(404).json({ error: 'Usuario no encontrado' });
   }
 
-  let newPasswordHash = existing.password_hash;
-  if (password && password.trim() !== '') {
-    newPasswordHash = await bcrypt.hash(password, 12);
+  let updatedEmail = existing.email;
+  if (email !== undefined) {
+    const trimmedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!EMAIL_REGEX.test(trimmedEmail)) {
+      return res.status(400).json({
+        error: 'Correo inválido',
+        message: 'Ingrese una dirección de correo electrónico válida.'
+      });
+    }
+    const duplicateEmail = await db.queryOne(
+      'SELECT id FROM users WHERE LOWER(email) = LOWER(?) AND id <> ?',
+      [trimmedEmail, userId]
+    );
+    if (duplicateEmail) {
+      return res.status(409).json({
+        error: 'Correo duplicado',
+        message: 'El correo electrónico ya está asignado a otro usuario.'
+      });
+    }
+    updatedEmail = trimmedEmail;
   }
 
-  const updatedEmail = email ? email.trim().toLowerCase() : existing.email;
-  const updatedFullName = full_name ? full_name.trim() : existing.full_name;
-  const updatedRole = role || existing.role;
-  const updatedActive = typeof is_active === 'number' || typeof is_active === 'boolean' 
-    ? (is_active ? 1 : 0) 
-    : existing.is_active;
+  let updatedFullName = existing.full_name;
+  if (full_name !== undefined) {
+    const trimmedName = typeof full_name === 'string' ? full_name.trim() : '';
+    if (!trimmedName) {
+      return res.status(400).json({
+        error: 'Nombre obligatorio',
+        message: 'El nombre completo del usuario no puede quedar vacío.'
+      });
+    }
+    updatedFullName = trimmedName;
+  }
+
+  let updatedRole = existing.role;
+  if (role !== undefined) {
+    if (!VALID_ROLES.includes(role)) {
+      return res.status(400).json({
+        error: 'Rol no válido',
+        message: `El rol debe ser uno de: ${VALID_ROLES.join(', ')}.`
+      });
+    }
+    updatedRole = role;
+  }
+
+  const updatedActive = typeof is_active === 'number' || typeof is_active === 'boolean'
+    ? (is_active ? 1 : 0)
+    : Number(existing.is_active);
+
+  // Proteger al último administrador activo y evitar auto-desactivación
+  const wasActiveAdmin = existing.role === 'admin' && Number(existing.is_active) === 1;
+  const losesAdminAccess = updatedActive === 0 || updatedRole !== 'admin';
+
+  if (Number(userId) === Number(req.user.id) && updatedActive === 0) {
+    return res.status(400).json({
+      error: 'Operación no permitida',
+      message: 'No puede desactivar su propia cuenta de administrador mientras está en sesión.'
+    });
+  }
+
+  if (wasActiveAdmin && losesAdminAccess) {
+    const otherAdmins = await db.queryOne(
+      "SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin' AND is_active = 1 AND id <> ?",
+      [userId]
+    );
+    if (!otherAdmins || Number(otherAdmins.count) === 0) {
+      return res.status(409).json({
+        error: 'Último administrador activo',
+        message: 'No es posible desactivar o cambiar el rol del último administrador activo del sistema.'
+      });
+    }
+  }
+
+  let newPasswordHash = existing.password_hash;
+  let passwordChanged = false;
+  if (password !== undefined && password !== null && String(password).trim() !== '') {
+    if (typeof password !== 'string' || password.length < 8) {
+      return res.status(400).json({
+        error: 'Contraseña insegura',
+        message: 'La nueva contraseña debe tener al menos 8 caracteres.'
+      });
+    }
+    newPasswordHash = await bcrypt.hash(password, 12);
+    passwordChanged = true;
+  }
 
   await db.execute(`
     UPDATE users 
-    SET email = ?, full_name = ?, role = ?, is_active = ?, password_hash = ?, updated_at = CURRENT_TIMESTAMP
+    SET email = ?, full_name = ?, role = ?, is_active = ?, password_hash = ?, updated_at = NOW()
     WHERE id = ?
   `, [updatedEmail, updatedFullName, updatedRole, updatedActive, newPasswordHash, userId]);
 
@@ -142,10 +277,16 @@ router.put('/:id', async (req, res) => {
     objectType: 'user',
     objectId: userId,
     detail: {
+      username: existing.username,
+      previousFullName: existing.full_name,
+      newFullName: updatedFullName,
+      previousEmail: existing.email,
+      newEmail: updatedEmail,
       previousRole: existing.role,
       newRole: updatedRole,
       previousActive: existing.is_active,
-      newActive: updatedActive
+      newActive: updatedActive,
+      passwordChanged
     },
     req
   });
@@ -157,25 +298,50 @@ router.put('/:id', async (req, res) => {
       username: existing.username,
       email: updatedEmail,
       fullName: updatedFullName,
+      full_name: updatedFullName,
       role: updatedRole,
-      isActive: updatedActive
+      isActive: updatedActive,
+      is_active: updatedActive
     }
   });
 });
 
 /**
  * @route DELETE /api/v1/users/:id
- * @desc Desactivar usuario
+ * @desc Desactivar lógicamente un usuario preservando todo su historial de autoría y auditoría
  */
 router.delete('/:id', async (req, res) => {
-  const userId = req.params.id;
-
-  if (parseInt(userId, 10) === req.user.id) {
-    return res.status(400).json({ error: 'No puede eliminar o desactivar su propia cuenta de administrador.' });
+  const userId = Number.parseInt(req.params.id, 10);
+  if (!Number.isSafeInteger(userId) || userId <= 0) {
+    return res.status(400).json({ error: 'Identificador de usuario no válido.' });
   }
 
-  const deactivated = await db.execute('UPDATE users SET is_active = 0, updated_at = NOW() WHERE id = ?', [userId]);
-  if (!deactivated.rowCount) return res.status(404).json({ error: 'Usuario no encontrado.' });
+  if (userId === Number(req.user.id)) {
+    return res.status(400).json({
+      error: 'Operación no permitida',
+      message: 'No puede eliminar o desactivar su propia cuenta de administrador.'
+    });
+  }
+
+  const target = await db.queryOne('SELECT id, username, full_name, role, is_active FROM users WHERE id = ?', [userId]);
+  if (!target) {
+    return res.status(404).json({ error: 'Usuario no encontrado.' });
+  }
+
+  if (target.role === 'admin' && Number(target.is_active) === 1) {
+    const otherAdmins = await db.queryOne(
+      "SELECT COUNT(*)::int AS count FROM users WHERE role = 'admin' AND is_active = 1 AND id <> ?",
+      [userId]
+    );
+    if (!otherAdmins || Number(otherAdmins.count) === 0) {
+      return res.status(409).json({
+        error: 'Último administrador activo',
+        message: 'No puede desactivar al último administrador activo del sistema.'
+      });
+    }
+  }
+
+  await db.execute('UPDATE users SET is_active = 0, updated_at = NOW() WHERE id = ?', [userId]);
 
   await logAudit({
     userId: req.user.id,
@@ -183,10 +349,11 @@ router.delete('/:id', async (req, res) => {
     action: 'USER_DEACTIVATE',
     objectType: 'user',
     objectId: userId,
+    detail: { username: target.username, full_name: target.full_name },
     req
   });
 
-  res.json({ message: 'Usuario desactivado exitosamente.' });
+  res.json({ message: 'Usuario desactivado exitosamente. Se conserva intacto su historial documental y de auditoría.' });
 });
 
 export default router;

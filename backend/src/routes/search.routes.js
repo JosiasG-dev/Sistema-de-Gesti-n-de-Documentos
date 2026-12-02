@@ -26,8 +26,13 @@ router.get('/', async (req, res) => {
   const params = [];
   const allowedFolderIds = await PermissionService.accessibleFolderIds(req.user, 'read');
   const canReadRoot = await PermissionService.canAccess(req.user, null, 'read');
-  conditions.push('(f.folder_id = ANY(?) OR (f.folder_id IS NULL AND ?))');
-  params.push(allowedFolderIds, canReadRoot);
+  if (req.user.role === 'reviewer') {
+    conditions.push('(f.folder_id = ANY(?) OR (f.folder_id IS NULL AND ?) OR EXISTS (SELECT 1 FROM reviews r WHERE r.file_id = f.id AND r.reviewer_id = ?))');
+    params.push(allowedFolderIds, canReadRoot, req.user.id);
+  } else {
+    conditions.push('(f.folder_id = ANY(?) OR (f.folder_id IS NULL AND ?))');
+    params.push(allowedFolderIds, canReadRoot);
+  }
 
   if (query) {
     conditions.push(`(

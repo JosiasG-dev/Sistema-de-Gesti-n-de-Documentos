@@ -169,11 +169,11 @@ erDiagram
 
 | Tabla | Propósito | Reglas de Integridad |
 |---|---|---|
-| `users` | Cuentas de usuario y roles de acceso. | `username` y `email` únicos. Contraseña hasheada con bcrypt (cost factor 10). |
+| `users` | Cuentas de usuario, preferencias visuales y roles de acceso. | `username` y `email` únicos. Contraseña hasheada con bcrypt. `theme_preference` (`light`/`dark`) por usuario. |
 | `folders` | Jerarquía multinivel de carpetas. | `parent_id` autoreferencial con borrado en cascada controlado. |
 | `files` | Fichas de archivos de la plataforma. | Referencia a `current_version_id` vigente. Manejo de borrado suave (`is_deleted`, `deleted_at`). |
 | `versions` | Historial inmutable de versiones de cada archivo. | Par único `(file_id, version_number)`. Comentario obligatorio. Ruta basada en hash SHA-256. |
-| `permissions` | Permisos explícitos por carpeta. | Niveles: `read`, `write`, `admin`. Aplicables por usuario específico o rol grupal. |
+| `permissions` | Permisos explícitos por carpeta. | Niveles: `read`, `write`, `admin`. Aplicables por usuario o rol, más bandera `can_download_history` (`0`/`1`) para controlar descarga de versiones anteriores. |
 | `comments` | Hilos de comentarios y colaboración. | Soporte de menciones `@usuario` en formato JSON y vinculación a versión específica o global del archivo. |
 | `tags` / `file_tags` | Taxonomía de etiquetas y categorías de archivos. | Relación muchos a muchos. Código de color hexadecimal para la interfaz. |
 | `reviews` | Flujo de revisión opcional voluntaria. | Estados: `pending`, `reviewed`, `changes_requested`. No bloquea subida ni descarga. |
@@ -217,8 +217,18 @@ La API se encuentra documentada bajo la especificación OpenAPI 3.0:
 | `POST` | `/api/v1/auth/login` | Inicio de sesión con usuario y contraseña | RF-01 |
 | `GET` | `/api/v1/auth/me` | Consulta del perfil de sesión actual | RF-01 |
 | `POST` | `/api/v1/auth/logout` | Cierre de sesión y registro de auditoría | RF-01 |
-| `GET` | `/api/v1/users` | Listado de usuarios del sistema (Admin) | RF-02 |
+| `PUT` | `/api/v1/auth/preferences` | Guardar preferencia visual (`light` / `dark`) del usuario autenticado | Sec. 6 |
+| `GET` | `/api/v1/users` | Listado y búsqueda de usuarios del sistema (Admin) | RF-02 |
 | `POST` | `/api/v1/users` | Creación de usuario y asignación de rol (Admin) | RF-02 |
+| `PUT` | `/api/v1/users/:id` | Edición de usuario, rol, contraseña y estado (Admin) | RF-02 |
+| `DELETE` | `/api/v1/users/:id` | Desactivación lógica de usuario (Admin) | RF-02 |
+| `GET` | `/api/v1/permissions/folder/:folderId` | Consultar permisos directos y heredados de una carpeta | RF-12 |
+| `GET` | `/api/v1/permissions/user/:userId` | Consultar permisos explícitos y efectivos de un usuario (Admin) | RF-12 |
+| `POST` | `/api/v1/permissions` | Asignar o actualizar permiso (incluye `can_download_history`) | RF-12 |
+| `DELETE` | `/api/v1/permissions/:id` | Revocar permiso de carpeta | RF-12 |
+| `GET` | `/api/v1/files/assigned/reviews` | Listar documentos asignados al revisor actual | RF-16 |
+| `PUT` | `/api/v1/files/:id` | Renombrar o mover archivo (sin crear versión nueva) | RF-03 |
+| `GET` | `/api/v1/system/config` | Consultar configuración operativa del sistema (Admin) | Sec. 7 |
 | `GET` | `/api/v1/folders` | Exploración de la jerarquía de carpetas | RF-04 |
 | `POST` | `/api/v1/folders` | Creación de carpeta | RF-04 |
 | `GET` | `/api/v1/files` | Listado de archivos por carpeta | RF-03 |

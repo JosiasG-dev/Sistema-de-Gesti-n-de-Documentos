@@ -11,10 +11,13 @@ El panel de administración es accesible únicamente para usuarios con el rol **
 
 1. Inicie sesión con su cuenta de administrador (por ejemplo: `admin`).
 2. En la barra superior de navegación, aparecerá visible el botón con el escudo **"Administración"**.
-3. Al hacer clic, se presentarán tres pestañas principales:
-   - **Usuarios y Roles** (RF-02)
-   - **Bitácora de Auditoría** (RF-11)
-   - **Respaldos y Recuperación** (RF-21)
+3. Al hacer clic, se presentarán seis secciones organizadas:
+   - **Panel principal:** Resumen operativo de usuarios, carpetas, documentos, versiones, respaldos, bitácora y accesos directos.
+   - **Usuarios y Roles** (RF-02): Alta, búsqueda, filtrado, edición y activación/desactivación lógica de cuentas.
+   - **Permisos por Carpeta** (RF-12): Gestión de accesos por carpeta y consulta de permisos por usuario (incluyendo control de descarga de versiones anteriores).
+   - **Bitácora de Auditoría** (RF-11): Consulta paginada y filtrada de eventos de solo inserción.
+   - **Respaldos y Recuperación** (RF-21): Generación manual, descarga ZIP y restauración del sistema.
+   - **Configuración:** Parámetros operativos vigentes del sistema (límite de subida, tiempos de bloqueo, retención de papelera, motor de BD y correo).
 
 ---
 
@@ -40,22 +43,21 @@ El panel de administración es accesible únicamente para usuarios con el rol **
 3. El usuario se creará en estado **Activo**.
 
 ### 2.3 Edición y Desactivación de cuentas
-- **Modificación de rol o datos:** Puede cambiar el rol o restablecer la contraseña en cualquier momento mediante `PUT /api/v1/users/:id`.
-- **Desactivación:** Para suspender el acceso a un colaborador sin destruir su historial ni las versiones que haya subido, desactive su cuenta (`is_active = 0`). Las sesiones activas serán invalidadas inmediatamente.
+- **Modificación de rol o datos:** En la pestaña **Usuarios y Roles**, haga clic en **"Editar"** sobre cualquier cuenta para modificar su nombre completo, correo electrónico, rol, contraseña (opcional, mínimo 8 caracteres) o estado activo/inactivo (`PUT /api/v1/users/:id`).
+- **Validaciones de integridad:** El sistema impide nombres de usuario y correos electrónicos duplicados, rechaza contraseñas de menos de 8 caracteres y bloquea cualquier intento de desactivar o degradar al último administrador activo del sistema.
+- **Desactivación lógica:** Use el botón **"Desactivar"** (o `DELETE /api/v1/users/:id`) para suspender el acceso de una cuenta sin borrar ni alterar su historial de autoría en versiones, carpetas, comentarios o bitácora.
 
 ---
 
-## 3. Asignación de Permisos por Carpeta (RF-12)
+## 3. Asignación de Permisos por Carpeta y Usuario (RF-12)
 
-La plataforma aplica el principio de mínimo privilegio. Para restringir o delegar carpetas departamentales:
+La plataforma aplica el principio de mínimo privilegio. Consulte el detalle completo en [06. Modelo de Permisos](file:///c:/Users/josia/Downloads/Antigravity/Producto_Integrador/docs/06_MODELO_DE_PERMISOS.md).
 
-1. Ingrese a la carpeta deseada en el explorador.
-2. Haga clic en **"Permisos de carpeta"** (o API `POST /api/v1/permissions`).
-3. Puede conceder permisos por **Usuario individual** o por **Rol completo**:
-   - **Lectura (`read`):** Permite ver y descargar los archivos.
-   - **Escritura (`write`):** Permite subir nuevas versiones, crear subcarpetas y bloquear archivos.
-   - **Administración (`admin`):** Permite gestionar permisos y configurar la carpeta.
-4. **Regla de oro:** El rol **Lector** nunca puede recibir permisos de escritura; cualquier intento forzado es rechazado por el backend con HTTP 403 y registrado en la bitácora.
+1. Desde **Administración → Permisos por Carpeta** (o mediante el botón de escudo en una carpeta del explorador):
+   - **Modo "Gestionar por Carpeta":** Seleccione cualquier carpeta, consulte sus permisos directos y heredados, asigne permisos a un usuario o rol (`Lectura`, `Escritura` o `Administración`), configure si se permite **descargar versiones anteriores** (`can_download_history`), modifique niveles o revoque accesos existentes.
+   - **Modo "Consultar por Usuario":** Seleccione un usuario para inspeccionar tanto sus asignaciones explícitas (directas o por rol) como su nivel de acceso efectivo y permiso de descarga histórica en cada carpeta del sistema.
+2. **Registro obligatorio:** Toda creación, actualización o revocación de permisos se registra en `audit_logs` (`PERMISSION_CREATE`, `PERMISSION_UPDATE`, `PERMISSION_DELETE`).
+3. **Separación por rol:** Los roles **Lector** y **Revisor** nunca pueden subir versiones, restaurar versiones, renombrar ni eliminar archivos, incluso si existiera una regla de carpeta permisiva.
 
 ---
 

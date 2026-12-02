@@ -101,7 +101,8 @@ router.post('/login', async (req, res, next) => {
       username: user.username,
       email: user.email,
       fullName: user.full_name,
-      role: user.role
+      role: user.role,
+      themePreference: user.theme_preference || 'light'
     }
   });
   } catch (error) {
@@ -120,9 +121,38 @@ router.get('/me', authenticate, (req, res) => {
       username: req.user.username,
       email: req.user.email,
       fullName: req.user.full_name,
-      role: req.user.role
+      role: req.user.role,
+      themePreference: req.user.theme_preference || 'light'
     }
   });
+});
+
+/**
+ * @route PUT /api/v1/auth/preferences
+ * @desc Guardar preferencia visual (modo claro/oscuro) de la persona autenticada
+ */
+router.put('/preferences', authenticate, async (req, res, next) => {
+  try {
+    const theme = req.body?.theme_preference;
+    if (!['light', 'dark'].includes(theme)) {
+      return res.status(400).json({
+        error: 'Tema no válido',
+        message: "La preferencia de tema debe ser 'light' (claro) o 'dark' (oscuro)."
+      });
+    }
+
+    await db.execute(
+      'UPDATE users SET theme_preference = ?, updated_at = NOW() WHERE id = ?',
+      [theme, req.user.id]
+    );
+
+    return res.json({
+      message: 'Preferencia visual guardada.',
+      themePreference: theme
+    });
+  } catch (error) {
+    return next(error);
+  }
 });
 
 /**

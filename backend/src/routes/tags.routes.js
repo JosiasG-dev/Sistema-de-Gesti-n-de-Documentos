@@ -81,7 +81,7 @@ router.delete('/:id', requireRole('admin', 'editor'), async (req, res) => {
   res.json({ message: 'Etiqueta eliminada.' });
 });
 
-router.post('/files/:fileId/:tagId', async (req, res) => {
+router.post('/files/:fileId/:tagId', requireRole('admin', 'editor'), async (req, res) => {
   const fileId = Number.parseInt(req.params.fileId, 10);
   const tagId = Number.parseInt(req.params.tagId, 10);
   const file = await getWritableFile(req, res, fileId);
@@ -96,7 +96,7 @@ router.post('/files/:fileId/:tagId', async (req, res) => {
   res.json({ message: 'Etiqueta agregada al archivo.' });
 });
 
-router.delete('/files/:fileId/:tagId', async (req, res) => {
+router.delete('/files/:fileId/:tagId', requireRole('admin', 'editor'), async (req, res) => {
   const fileId = Number.parseInt(req.params.fileId, 10);
   const tagId = Number.parseInt(req.params.tagId, 10);
   const file = await getWritableFile(req, res, fileId);

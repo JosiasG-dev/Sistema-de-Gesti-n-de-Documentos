@@ -42,11 +42,14 @@ const upload = multer({
 
 router.use(authenticate);
 router.param('id', async (req, res, next, id) => {
-  const file = await db.queryOne('SELECT folder_id FROM files WHERE id = ?', [id]);
+  const file = await db.queryOne('SELECT id, folder_id, is_deleted FROM files WHERE id = ?', [id]);
   if (!file) return next();
+  if (Number(file.is_deleted) === 1) {
+    return res.status(404).json({ error: 'Archivo no encontrado.' });
+  }
   const isReadOnlyAction = req.method === 'GET' || /\/(comments|follow)$/.test(req.path) || /\/reviews\/\d+$/.test(req.path);
   const requiredLevel = isReadOnlyAction ? 'read' : 'write';
-  if (!(await PermissionService.canAccess(req.user, file.folder_id, requiredLevel))) {
+  if (!(await PermissionService.canAccessFile(req.user, file.id, file.folder_id, requiredLevel))) {
     await logAudit({
       userId: req.user.id, userName: req.user.full_name, action: 'ACCESS_DENIED',
       objectType: 'file', objectId: id,
@@ -55,6 +58,29 @@ router.param('id', async (req, res, next, id) => {
     return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: `No tiene permiso de ${requiredLevel} para este archivo.` } });
   }
   return next();
+});
+
+/**
+ * @route GET /api/v1/files/assigned/reviews
+ * @desc Listar documentos asignados al revisor autenticado
+ */
+router.get('/assigned/reviews', async (req, res) => {
+  const files = await db.queryAll(`
+    SELECT DISTINCT
+      f.id, f.name, f.folder_id, f.is_locked, f.locked_at, f.review_status, f.created_at, f.updated_at,
+      fol.name AS folder_name,
+      v.version_number, v.size_bytes, v.comment, v.created_at AS version_date, v.mime_type, v.extension,
+      u_author.full_name AS author_name,
+      r.status AS assigned_review_status, r.requested_at AS assigned_at
+    FROM reviews r
+    JOIN files f ON f.id = r.file_id
+    LEFT JOIN file_versions v ON f.current_version_id = v.id
+    LEFT JOIN users u_author ON v.author_id = u_author.id
+    LEFT JOIN folders fol ON f.folder_id = fol.id
+    WHERE r.reviewer_id = ? AND f.is_deleted = 0
+    ORDER BY r.requested_at DESC
+  `, [req.user.id]);
+  res.json({ files });
 });
 
 /**
@@ -103,6 +129,8 @@ router.get('/', async (req, res) => {
     return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: 'No tiene permiso para consultar esta carpeta.' } });
   }
   const files = await db.queryAll(query, params);
+  const canWriteFolder = ['admin', 'editor'].includes(req.user.role) &&
+    await PermissionService.canAccess(req.user, folderId, 'write');
 
   // Attach tags to files
   const filesWithTags = await Promise.all(files.map(async file => {
@@ -112,7 +140,7 @@ router.get('/', async (req, res) => {
       JOIN file_tags ft ON t.id = ft.tag_id 
       WHERE ft.file_id = ?
     `, [file.id]);
-    return { ...file, tags };
+    return { ...file, tags, can_write: canWriteFolder };
   }));
 
   res.json({ files: filesWithTags });
@@ -188,13 +216,28 @@ router.get('/:id', async (req, res) => {
 
   const commentsCount = (await db.queryOne('SELECT COUNT(*) as count FROM comments WHERE file_id = ?', [fileId]))?.count || 0;
   const versionsCount = (await db.queryOne('SELECT COUNT(*) as count FROM file_versions WHERE file_id = ?', [fileId]))?.count || 0;
-  const canWrite = await PermissionService.canAccess(req.user, file.folder_id, 'write');
+  const isEditorOrAdmin = ['admin', 'editor'].includes(req.user.role);
+  const canWrite = isEditorOrAdmin && await PermissionService.canAccess(req.user, file.folder_id, 'write');
+  const canDownloadHistory = await PermissionService.canDownloadHistory(req.user, file.folder_id) ||
+    (req.user.role === 'reviewer' && Boolean(await db.queryOne('SELECT 1 FROM reviews WHERE file_id = ? AND reviewer_id = ? LIMIT 1', [fileId, req.user.id])));
 
   res.json({
     file: {
       ...file,
       tags,
       can_write: canWrite,
+      can_download_history: canDownloadHistory,
+      capabilities: {
+        can_view_history: true,
+        can_download_current: true,
+        can_download_history: canDownloadHistory,
+        can_upload_version: canWrite,
+        can_restore_version: canWrite,
+        can_rename: canWrite,
+        can_delete: canWrite,
+        can_lock: canWrite,
+        can_comment: ['admin', 'editor', 'reviewer'].includes(req.user.role)
+      },
       commentsCount,
       versionsCount
     }
@@ -214,13 +257,33 @@ router.put('/:id', requireRole('admin', 'editor'), async (req, res) => {
     return res.status(404).json({ error: 'Archivo no encontrado' });
   }
 
-  const newName = name && name.trim() !== '' ? name.trim() : file.name;
+  if (await LockService.isLockActive(file)) {
+    if (Number(file.locked_by_id) !== Number(req.user.id) && req.user.role !== 'admin') {
+      return res.status(409).json({
+        error: 'Conflicto de bloqueo',
+        message: 'No puede renombrar ni mover este archivo porque está bloqueado para edición por otra persona.'
+      });
+    }
+  }
+
+  let newName = file.name;
+  if (name !== undefined) {
+    const trimmed = typeof name === 'string' ? name.trim() : '';
+    if (!trimmed) {
+      return res.status(400).json({ error: 'Nombre inválido', message: 'El nombre del documento no puede estar vacío.' });
+    }
+    if (/[\\/]/.test(trimmed) || trimmed.length > 255) {
+      return res.status(400).json({ error: 'Nombre inválido', message: 'El nombre no puede contener barras (/ o \\) ni superar 255 caracteres.' });
+    }
+    newName = trimmed;
+  }
+
   let newFolderId = file.folder_id;
   if (folder_id !== undefined) {
     newFolderId = folder_id === null || folder_id === 'null' ? null : parseInt(folder_id, 10);
   }
   if (!(await PermissionService.canAccess(req.user, newFolderId, 'write'))) {
-    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: 'No tiene permiso para mover este archivo a esa carpeta.' } });
+    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: 'No tiene permiso de escritura en la carpeta.' } });
   }
 
   await db.execute(`
@@ -323,6 +386,8 @@ router.get('/:id/download', async (req, res, next) => {
  */
 router.get('/:id/versions', async (req, res) => {
   const fileId = parseInt(req.params.id, 10);
+  const file = await db.queryOne('SELECT id FROM files WHERE id = ? AND is_deleted = 0', [fileId]);
+  if (!file) return res.status(404).json({ error: 'Archivo no encontrado' });
   const history = await VersionService.getVersionHistory(fileId);
   res.json({ versions: history });
 });
@@ -377,14 +442,36 @@ router.get('/:id/versions/:versionNum/download', async (req, res, next) => {
   const fileId = parseInt(req.params.id, 10);
   const versionNum = parseInt(req.params.versionNum, 10);
 
-  const file = await db.queryOne('SELECT name FROM files WHERE id = ?', [fileId]);
+  const file = await db.queryOne('SELECT id, name, folder_id FROM files WHERE id = ? AND is_deleted = 0', [fileId]);
+  if (!file) {
+    return res.status(404).json({ error: 'Archivo no encontrado' });
+  }
+  const canDownloadHistory = await PermissionService.canDownloadHistory(req.user, file.folder_id) ||
+    (req.user.role === 'reviewer' && Boolean(await db.queryOne('SELECT 1 FROM reviews WHERE file_id = ? AND reviewer_id = ? LIMIT 1', [file.id, req.user.id])));
+  if (!canDownloadHistory) {
+    await logAudit({
+      userId: req.user.id,
+      userName: req.user.full_name,
+      action: 'ACCESS_DENIED',
+      objectType: 'version',
+      objectId: `${fileId}:v${versionNum}`,
+      detail: { reason: 'Sin permiso para descargar versiones históricas en esta carpeta' },
+      req
+    });
+    return res.status(403).json({
+      error: {
+        code: 'ACCESS_DENIED',
+        message: 'No tiene permiso para descargar versiones anteriores en esta carpeta.'
+      }
+    });
+  }
   const version = await db.queryOne(`
     SELECT storage_path, sha256_hash, mime_type, extension, version_number, size_bytes
     FROM file_versions
     WHERE file_id = ? AND version_number = ?
   `, [fileId, versionNum]);
 
-  if (!file || !version) {
+  if (!version) {
     return res.status(404).json({ error: 'Versión o archivo no encontrado' });
   }
 
@@ -548,7 +635,7 @@ router.get('/:id/comments', async (req, res) => {
  * @route POST /api/v1/files/:id/comments
  * @desc Agregar comentario a archivo o versión con soporte @menciones (RF-15, RF-17)
  */
-router.post('/:id/comments', async (req, res) => {
+router.post('/:id/comments', requireRole('admin', 'editor', 'reviewer'), async (req, res) => {
   const fileId = parseInt(req.params.id, 10);
   const { text, version_id } = req.body;
 

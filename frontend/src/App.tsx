@@ -1,18 +1,31 @@
 import React, { useState, useEffect } from 'react';
 import { api, setToken, removeToken } from './api';
-import { User, Folder, FileItem, NotificationItem } from './types';
-import { 
-  Folder as FolderIcon, FileText, Upload, Plus, Search, Grid, List, 
-  Lock, Unlock, History, ArrowLeft, Trash2, Shield, Bell, CheckCircle, 
-  AlertCircle, Download, Share2, Tag as TagIcon, Eye, RefreshCw, X, MessageSquare, Check, HelpCircle
+import { User, Folder, FileItem, NotificationItem, ThemeMode } from './types';
+import { AdminPanel, AdminTab } from './components/AdminPanel';
+import {
+  Folder as FolderIcon, FileText, Upload, Plus, Search, Grid, List,
+  Lock, History, Trash2, Shield, Bell, CheckCircle,
+  AlertCircle, Download, Share2, Eye, RefreshCw, X, Sun, Moon, Edit3, ClipboardCheck
 } from 'lucide-react';
+
+function getStoredThemeForUser(userId?: number | null): ThemeMode | null {
+  const key = userId ? `theme_user_${userId}` : 'theme_guest';
+  const val = localStorage.getItem(key);
+  return val === 'dark' || val === 'light' ? val : null;
+}
+
+function saveThemeForUser(theme: ThemeMode, userId?: number | null) {
+  const key = userId ? `theme_user_${userId}` : 'theme_guest';
+  localStorage.setItem(key, theme);
+}
 
 export default function App() {
   const sharedToken = window.location.pathname.match(/^\/shared\/([^/]+)\/?$/)?.[1] || null;
   const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [theme, setTheme] = useState<ThemeMode>(() => getStoredThemeForUser(null) || 'light');
   const [currentView, setCurrentView] = useState<'explorer' | 'trash' | 'admin'>('explorer');
-  const [adminTab, setAdminTab] = useState<'users' | 'permissions' | 'audit' | 'backups'>('users');
-  
+  const [adminTab, setAdminTab] = useState<AdminTab>('overview');
+
   // Explorer state
   const [currentFolderId, setCurrentFolderId] = useState<number | null>(null);
   const [currentFolder, setCurrentFolder] = useState<any>(null);
@@ -21,6 +34,7 @@ export default function App() {
   const [files, setFiles] = useState<FileItem[]>([]);
   const [tagCatalog, setTagCatalog] = useState<any[]>([]);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
+  const [showingAssignedReviews, setShowingAssignedReviews] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchTag, setSearchTag] = useState('');
   const [isLoading, setIsLoading] = useState(false);
@@ -31,15 +45,21 @@ export default function App() {
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showNewFolderModal, setShowNewFolderModal] = useState(false);
   const [selectedFileId, setSelectedFileId] = useState<number | null>(null);
+  const [renamingFile, setRenamingFile] = useState<{ id: number; name: string } | null>(null);
   const [previewFile, setPreviewFile] = useState<{ id: number; name: string; mimeType?: string } | null>(null);
   const [folderAccessId, setFolderAccessId] = useState<number | null>(null);
   const [sharedInfo, setSharedInfo] = useState<any>(null);
   const [sharedError, setSharedError] = useState<string | null>(null);
-  
+
   // Notifications dropdown
   const [showNotifications, setShowNotifications] = useState(false);
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+
+  // Sync theme attribute to <html>
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+  }, [theme]);
 
   // Initialize and check current user
   useEffect(() => {
@@ -64,10 +84,35 @@ export default function App() {
     setTimeout(() => setNotificationMsg(null), 4000);
   };
 
+  const applyUserTheme = (user: User) => {
+    const dbTheme = user.themePreference || user.theme_preference;
+    const localUserTheme = getStoredThemeForUser(user.id);
+    const resolved: ThemeMode = dbTheme === 'dark' || dbTheme === 'light'
+      ? dbTheme
+      : (localUserTheme || 'light');
+    setTheme(resolved);
+    saveThemeForUser(resolved, user.id);
+  };
+
+  const handleToggleTheme = async () => {
+    const nextTheme: ThemeMode = theme === 'light' ? 'dark' : 'light';
+    setTheme(nextTheme);
+    saveThemeForUser(nextTheme, currentUser?.id);
+    if (currentUser) {
+      try {
+        await api.auth.updatePreferences(nextTheme);
+        setCurrentUser(prev => prev ? { ...prev, themePreference: nextTheme } : prev);
+      } catch (err: any) {
+        showToast(err.message || 'No se pudo guardar la preferencia de tema en el servidor.', 'error');
+      }
+    }
+  };
+
   const checkAuth = async () => {
     try {
       const data = await api.auth.me();
       setCurrentUser(data.user);
+      applyUserTheme(data.user);
       loadFolder(null);
       loadNotifications();
       loadTagCatalog();
@@ -102,6 +147,7 @@ export default function App() {
 
   const loadFolder = async (folderId: number | null) => {
     setIsLoading(true);
+    setShowingAssignedReviews(false);
     try {
       setCurrentFolderId(folderId);
       if (folderId) {
@@ -125,6 +171,22 @@ export default function App() {
     }
   };
 
+  const loadAssignedReviews = async () => {
+    setIsLoading(true);
+    setShowingAssignedReviews(true);
+    try {
+      const data = await api.files.assignedReviews();
+      setFolders([]);
+      setBreadcrumbs([]);
+      setCurrentFolder(null);
+      setFiles(data.files || []);
+    } catch (err: any) {
+      showToast(err.message || 'No se pudieron cargar los documentos asignados para revisión.', 'error');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!searchQuery.trim() && !searchTag) {
@@ -133,6 +195,7 @@ export default function App() {
     }
 
     setIsLoading(true);
+    setShowingAssignedReviews(false);
     try {
       const data = await api.search({ q: searchQuery.trim() || undefined, tag: searchTag || undefined });
       setFiles(data.results || []);
@@ -150,6 +213,8 @@ export default function App() {
       const data = await api.auth.login(username, 'Password123!');
       setToken(data.token);
       setCurrentUser(data.user);
+      applyUserTheme(data.user);
+      setCurrentView('explorer');
       setShowLoginModal(false);
       showToast(`¡Bienvenido/a, ${data.user.fullName}!`);
       loadFolder(null);
@@ -166,14 +231,23 @@ export default function App() {
     } catch {}
     removeToken();
     setCurrentUser(null);
+    setCurrentView('explorer');
+    setTheme(getStoredThemeForUser(null) || 'light');
     setShowLoginModal(true);
   };
 
+  const roleSpanish: Record<string, string> = {
+    admin: 'Administrador',
+    editor: 'Editor',
+    reviewer: 'Revisor',
+    reader: 'Lector'
+  };
+
   return (
-    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: '#f8fafc' }}>
+    <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', backgroundColor: 'var(--bg-main)', color: 'var(--text-main)' }}>
       {/* Toast Notification Alert */}
       {notificationMsg && (
-        <div style={{
+        <div role="status" style={{
           position: 'fixed',
           top: '20px',
           right: '20px',
@@ -182,7 +256,7 @@ export default function App() {
           color: '#ffffff',
           padding: '12px 20px',
           borderRadius: '8px',
-          boxShadow: '0 4px 12px rgba(0,0,0,0.15)',
+          boxShadow: 'var(--shadow-md)',
           display: 'flex',
           alignItems: 'center',
           gap: '10px',
@@ -196,18 +270,20 @@ export default function App() {
 
       {/* Main Navbar */}
       <header style={{
-        backgroundColor: '#ffffff',
-        borderBottom: '1px solid #e2e8f0',
+        backgroundColor: 'var(--bg-surface)',
+        borderBottom: '1px solid var(--border)',
         padding: '0 24px',
-        height: '64px',
+        minHeight: '64px',
         display: 'flex',
+        flexWrap: 'wrap',
         alignItems: 'center',
         justifyContent: 'space-between',
+        gap: '12px',
         position: 'sticky',
         top: 0,
         zIndex: 100
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
           <div style={{
             display: 'flex',
             alignItems: 'center',
@@ -215,7 +291,7 @@ export default function App() {
             cursor: 'pointer'
           }} onClick={() => { setCurrentView('explorer'); loadFolder(null); }}>
             <div style={{
-              backgroundColor: '#2563eb',
+              backgroundColor: 'var(--primary)',
               color: '#ffffff',
               padding: '8px',
               borderRadius: '8px',
@@ -224,17 +300,17 @@ export default function App() {
               <FileText size={22} />
             </div>
             <div>
-              <h1 style={{ fontSize: '1.1rem', fontWeight: 700, color: '#0f172a', lineHeight: 1.2 }}>
+              <h1 style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)', lineHeight: 1.2 }}>
                 Gestión Documental
               </h1>
-              <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+              <span style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                 Control de Versiones Empresarial
               </span>
             </div>
           </div>
 
           {/* Navigation Links */}
-          <nav style={{ display: 'flex', gap: '8px', marginLeft: '32px' }}>
+          <nav style={{ display: 'flex', gap: '8px', marginLeft: '16px', flexWrap: 'wrap' }}>
             <button
               onClick={() => setCurrentView('explorer')}
               style={{
@@ -244,8 +320,8 @@ export default function App() {
                 padding: '8px 14px',
                 borderRadius: '6px',
                 border: 'none',
-                backgroundColor: currentView === 'explorer' ? '#eff6ff' : 'transparent',
-                color: currentView === 'explorer' ? '#2563eb' : '#475569',
+                backgroundColor: currentView === 'explorer' ? 'var(--primary-light)' : 'transparent',
+                color: currentView === 'explorer' ? 'var(--primary-text)' : 'var(--text-secondary)',
                 fontWeight: currentView === 'explorer' ? 600 : 500,
                 cursor: 'pointer'
               }}
@@ -264,8 +340,8 @@ export default function App() {
                   padding: '8px 14px',
                   borderRadius: '6px',
                   border: 'none',
-                  backgroundColor: currentView === 'trash' ? '#eff6ff' : 'transparent',
-                  color: currentView === 'trash' ? '#2563eb' : '#475569',
+                  backgroundColor: currentView === 'trash' ? 'var(--primary-light)' : 'transparent',
+                  color: currentView === 'trash' ? 'var(--primary-text)' : 'var(--text-secondary)',
                   fontWeight: currentView === 'trash' ? 600 : 500,
                   cursor: 'pointer'
                 }}
@@ -285,8 +361,8 @@ export default function App() {
                   padding: '8px 14px',
                   borderRadius: '6px',
                   border: 'none',
-                  backgroundColor: currentView === 'admin' ? '#eff6ff' : 'transparent',
-                  color: currentView === 'admin' ? '#2563eb' : '#475569',
+                  backgroundColor: currentView === 'admin' ? 'var(--primary-light)' : 'transparent',
+                  color: currentView === 'admin' ? 'var(--primary-text)' : 'var(--text-secondary)',
                   fontWeight: currentView === 'admin' ? 600 : 500,
                   cursor: 'pointer'
                 }}
@@ -298,8 +374,32 @@ export default function App() {
           </nav>
         </div>
 
-        {/* User and Notification Controls */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+        {/* User, Theme Switcher, and Notification Controls */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px' }}>
+          {/* Light / Dark Theme Switcher */}
+          <button
+            type="button"
+            onClick={handleToggleTheme}
+            aria-label={theme === 'light' ? 'Cambiar a modo oscuro' : 'Cambiar a modo claro'}
+            title={theme === 'light' ? 'Activar modo oscuro' : 'Activar modo claro'}
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '7px 11px',
+              borderRadius: '8px',
+              border: '1px solid var(--border-strong)',
+              backgroundColor: 'var(--bg-surface-alt)',
+              color: 'var(--text-main)',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: 'pointer'
+            }}
+          >
+            {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
+            <span>{theme === 'light' ? 'Oscuro' : 'Claro'}</span>
+          </button>
+
           {currentUser ? (
             <>
               {/* Notifications */}
@@ -313,7 +413,7 @@ export default function App() {
                     border: 'none',
                     padding: '8px',
                     borderRadius: '6px',
-                    color: '#64748b',
+                    color: 'var(--text-muted)',
                     cursor: 'pointer'
                   }}
                 >
@@ -342,22 +442,22 @@ export default function App() {
                     right: 0,
                     top: '44px',
                     width: '320px',
-                    backgroundColor: '#ffffff',
-                    border: '1px solid #e2e8f0',
+                    backgroundColor: 'var(--bg-surface)',
+                    border: '1px solid var(--border)',
                     borderRadius: '8px',
-                    boxShadow: '0 10px 25px rgba(0,0,0,0.1)',
+                    boxShadow: 'var(--shadow-md)',
                     zIndex: 200,
                     padding: '12px'
                   }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                      <h4 style={{ fontSize: '0.875rem', fontWeight: 600 }}>Notificaciones</h4>
+                      <h4 style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-main)' }}>Notificaciones</h4>
                       {unreadCount > 0 && (
                         <button
                           onClick={async () => {
                             await api.notifications.markAllAsRead();
                             loadNotifications();
                           }}
-                          style={{ fontSize: '0.75rem', color: '#2563eb', border: 'none', background: 'none', cursor: 'pointer' }}
+                          style={{ fontSize: '0.75rem', color: 'var(--primary-text)', border: 'none', background: 'none', cursor: 'pointer' }}
                         >
                           Marcar leídas
                         </button>
@@ -365,18 +465,18 @@ export default function App() {
                     </div>
                     <div style={{ maxHeight: '280px', overflowY: 'auto' }}>
                       {notifications.length === 0 ? (
-                        <p style={{ fontSize: '0.8rem', color: '#94a3b8', textAlign: 'center', padding: '16px 0' }}>
+                        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', textAlign: 'center', padding: '16px 0' }}>
                           No hay notificaciones
                         </p>
                       ) : (
                         notifications.map(n => (
                           <div key={n.id} style={{
                             padding: '8px',
-                            borderBottom: '1px solid #f1f5f9',
-                            backgroundColor: n.is_read ? 'transparent' : '#f0fdf4'
+                            borderBottom: '1px solid var(--border)',
+                            backgroundColor: n.is_read ? 'transparent' : 'var(--success-bg)'
                           }}>
-                            <p style={{ fontSize: '0.8rem', fontWeight: 600, color: '#1e293b' }}>{n.title}</p>
-                            <p style={{ fontSize: '0.75rem', color: '#64748b' }}>{n.message}</p>
+                            <p style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-main)' }}>{n.title}</p>
+                            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>{n.message}</p>
                           </div>
                         ))
                       )}
@@ -391,26 +491,27 @@ export default function App() {
                 alignItems: 'center',
                 gap: '10px',
                 padding: '6px 12px',
-                backgroundColor: '#f1f5f9',
-                borderRadius: '8px'
+                backgroundColor: 'var(--bg-surface-alt)',
+                borderRadius: '8px',
+                border: '1px solid var(--border)'
               }}>
                 <div>
-                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: '#1e293b' }}>
+                  <div style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-main)' }}>
                     {currentUser.fullName}
                   </div>
-                  <div style={{ fontSize: '0.7rem', color: '#64748b', textTransform: 'capitalize' }}>
-                    Rol: {currentUser.role}
+                  <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>
+                    Rol: {roleSpanish[currentUser.role] || currentUser.role}
                   </div>
                 </div>
                 <button
                   onClick={handleLogout}
                   style={{
                     backgroundColor: 'transparent',
-                    border: '1px solid #cbd5e1',
+                    border: '1px solid var(--border-strong)',
                     borderRadius: '4px',
                     padding: '4px 8px',
                     fontSize: '0.75rem',
-                    color: '#64748b',
+                    color: 'var(--text-secondary)',
                     cursor: 'pointer'
                   }}
                 >
@@ -422,7 +523,7 @@ export default function App() {
             <button
               onClick={() => setShowLoginModal(true)}
               style={{
-                backgroundColor: '#2563eb',
+                backgroundColor: 'var(--primary)',
                 color: '#ffffff',
                 border: 'none',
                 padding: '8px 16px',
@@ -455,9 +556,9 @@ export default function App() {
               marginBottom: '20px'
             }}>
               {/* Search Bar (RF-09, RF-19) */}
-              <form onSubmit={handleSearch} style={{ display: 'flex', gap: '8px', flex: '1', maxWidth: '700px' }}>
-                <div style={{ position: 'relative', width: '100%' }}>
-                  <Search size={18} style={{ position: 'absolute', left: '12px', top: '10px', color: '#94a3b8' }} />
+              <form onSubmit={handleSearch} style={{ display: 'flex', gap: '8px', flex: '1', maxWidth: '700px', flexWrap: 'wrap' }}>
+                <div style={{ position: 'relative', flex: '1 1 240px' }}>
+                  <Search size={18} style={{ position: 'absolute', left: '12px', top: '10px', color: 'var(--text-muted)' }} />
                   <input
                     type="text"
                     value={searchQuery}
@@ -468,7 +569,7 @@ export default function App() {
                       width: '100%',
                       padding: '8px 12px 8px 38px',
                       borderRadius: '6px',
-                      border: '1px solid #cbd5e1',
+                      border: '1px solid var(--border-strong)',
                       fontSize: '0.875rem'
                     }}
                   />
@@ -477,7 +578,7 @@ export default function App() {
                   aria-label="Filtrar por etiqueta"
                   value={searchTag}
                   onChange={e => setSearchTag(e.target.value)}
-                  style={{ minWidth: '145px', borderRadius: '6px', border: '1px solid #cbd5e1', padding: '7px', color: '#334155' }}
+                  style={{ minWidth: '145px', borderRadius: '6px', border: '1px solid var(--border-strong)', padding: '7px' }}
                 >
                   <option value="">Todas las etiquetas</option>
                   {tagCatalog.map(tag => <option key={tag.id} value={tag.name}>{tag.name}</option>)}
@@ -485,8 +586,9 @@ export default function App() {
                 <button
                   type="submit"
                   style={{
-                    backgroundColor: '#f1f5f9',
-                    border: '1px solid #cbd5e1',
+                    backgroundColor: 'var(--bg-surface-alt)',
+                    border: '1px solid var(--border-strong)',
+                    color: 'var(--text-main)',
                     borderRadius: '6px',
                     padding: '8px 16px',
                     fontSize: '0.875rem',
@@ -499,7 +601,30 @@ export default function App() {
               </form>
 
               {/* Action Buttons */}
-              <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                {currentUser && currentUser.role === 'reviewer' && (
+                  <button
+                    type="button"
+                    onClick={() => showingAssignedReviews ? loadFolder(null) : loadAssignedReviews()}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      backgroundColor: showingAssignedReviews ? 'var(--primary)' : 'var(--bg-surface)',
+                      color: showingAssignedReviews ? '#ffffff' : 'var(--text-main)',
+                      border: '1px solid var(--border-strong)',
+                      borderRadius: '6px',
+                      padding: '8px 14px',
+                      fontSize: '0.85rem',
+                      fontWeight: 600,
+                      cursor: 'pointer'
+                    }}
+                  >
+                    <ClipboardCheck size={16} />
+                    <span>{showingAssignedReviews ? 'Ver carpetas' : 'Asignados para revisión'}</span>
+                  </button>
+                )}
+
                 {currentUser && ['admin', 'editor'].includes(currentUser.role) && (
                   <>
                     <button
@@ -508,13 +633,13 @@ export default function App() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: '6px',
-                        backgroundColor: '#ffffff',
-                        border: '1px solid #cbd5e1',
+                        backgroundColor: 'var(--bg-surface)',
+                        border: '1px solid var(--border-strong)',
                         borderRadius: '6px',
                         padding: '8px 14px',
                         fontSize: '0.875rem',
                         fontWeight: 600,
-                        color: '#334155',
+                        color: 'var(--text-main)',
                         cursor: 'pointer'
                       }}
                     >
@@ -528,7 +653,7 @@ export default function App() {
                         display: 'flex',
                         alignItems: 'center',
                         gap: '6px',
-                        backgroundColor: '#2563eb',
+                        backgroundColor: 'var(--primary)',
                         border: 'none',
                         borderRadius: '6px',
                         padding: '8px 16px',
@@ -536,7 +661,7 @@ export default function App() {
                         fontWeight: 600,
                         color: '#ffffff',
                         cursor: 'pointer',
-                        boxShadow: '0 2px 4px rgba(37,99,235,0.2)'
+                        boxShadow: 'var(--shadow-sm)'
                       }}
                     >
                       <Upload size={16} />
@@ -546,14 +671,15 @@ export default function App() {
                 )}
 
                 {/* Grid / List switch */}
-                <div style={{ display: 'flex', border: '1px solid #cbd5e1', borderRadius: '6px', overflow: 'hidden' }}>
+                <div style={{ display: 'flex', border: '1px solid var(--border-strong)', borderRadius: '6px', overflow: 'hidden' }}>
                   <button
                     onClick={() => setViewMode('grid')}
                     aria-label="Vista de cuadrícula"
                     style={{
                       padding: '7px 10px',
                       border: 'none',
-                      backgroundColor: viewMode === 'grid' ? '#e2e8f0' : '#ffffff',
+                      backgroundColor: viewMode === 'grid' ? 'var(--bg-hover)' : 'var(--bg-surface)',
+                      color: 'var(--text-main)',
                       cursor: 'pointer',
                       display: 'flex'
                     }}
@@ -566,7 +692,8 @@ export default function App() {
                     style={{
                       padding: '7px 10px',
                       border: 'none',
-                      backgroundColor: viewMode === 'list' ? '#e2e8f0' : '#ffffff',
+                      backgroundColor: viewMode === 'list' ? 'var(--bg-hover)' : 'var(--bg-surface)',
+                      color: 'var(--text-main)',
                       cursor: 'pointer',
                       display: 'flex'
                     }}
@@ -583,40 +710,48 @@ export default function App() {
               alignItems: 'center',
               gap: '8px',
               padding: '10px 16px',
-              backgroundColor: '#ffffff',
+              backgroundColor: 'var(--bg-surface)',
               borderRadius: '8px',
-              border: '1px solid #e2e8f0',
+              border: '1px solid var(--border)',
               marginBottom: '20px',
               fontSize: '0.875rem'
             }}>
-              <span
-                onClick={() => loadFolder(null)}
-                style={{ cursor: 'pointer', color: currentFolderId === null ? '#0f172a' : '#2563eb', fontWeight: 600 }}
-              >
-                Inicio
-              </span>
-              {breadcrumbs.map((crumb) => (
-                <React.Fragment key={crumb.id}>
-                  <span style={{ color: '#94a3b8' }}>/</span>
+              {showingAssignedReviews ? (
+                <span style={{ fontWeight: 600, color: 'var(--primary-text)' }}>
+                  Documentos asignados para revisión
+                </span>
+              ) : (
+                <>
                   <span
-                    onClick={() => loadFolder(crumb.id)}
-                    style={{
-                      cursor: 'pointer',
-                      color: crumb.id === currentFolderId ? '#0f172a' : '#2563eb',
-                      fontWeight: crumb.id === currentFolderId ? 600 : 400
-                    }}
+                    onClick={() => loadFolder(null)}
+                    style={{ cursor: 'pointer', color: currentFolderId === null ? 'var(--text-main)' : 'var(--primary-text)', fontWeight: 600 }}
                   >
-                    {crumb.name}
+                    Inicio
                   </span>
-                </React.Fragment>
-              ))}
+                  {breadcrumbs.map((crumb) => (
+                    <React.Fragment key={crumb.id}>
+                      <span style={{ color: 'var(--text-muted)' }}>/</span>
+                      <span
+                        onClick={() => loadFolder(crumb.id)}
+                        style={{
+                          cursor: 'pointer',
+                          color: crumb.id === currentFolderId ? 'var(--text-main)' : 'var(--primary-text)',
+                          fontWeight: crumb.id === currentFolderId ? 600 : 400
+                        }}
+                      >
+                        {crumb.name}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </>
+              )}
             </div>
 
             {/* Loading Indicator */}
             {isLoading && (
               <div style={{ textAlign: 'center', padding: '40px 0' }}>
-                <RefreshCw size={28} className="animate-spin" style={{ color: '#2563eb', margin: '0 auto' }} />
-                <p style={{ marginTop: '10px', fontSize: '0.875rem', color: '#64748b' }}>Cargando documentos...</p>
+                <RefreshCw size={28} className="animate-spin" style={{ color: 'var(--primary)', margin: '0 auto' }} />
+                <p style={{ marginTop: '10px', fontSize: '0.875rem', color: 'var(--text-muted)' }}>Cargando documentos...</p>
               </div>
             )}
 
@@ -626,7 +761,7 @@ export default function App() {
                 {/* Folders Section */}
                 {folders.length > 0 && (
                   <div style={{ marginBottom: '24px' }}>
-                    <h2 style={{ fontSize: '0.9rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', marginBottom: '12px' }}>
+                    <h2 style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '12px' }}>
                       Carpetas ({folders.length})
                     </h2>
                     <div style={{
@@ -640,9 +775,9 @@ export default function App() {
                           onClick={() => loadFolder(f.id)}
                           style={{
                             padding: '14px',
-                            backgroundColor: '#ffffff',
+                            backgroundColor: 'var(--bg-surface)',
                             borderRadius: '8px',
-                            border: '1px solid #e2e8f0',
+                            border: '1px solid var(--border)',
                             display: 'flex',
                             alignItems: 'center',
                             gap: '12px',
@@ -650,20 +785,20 @@ export default function App() {
                             transition: 'border-color 0.2s, box-shadow 0.2s'
                           }}
                           onMouseEnter={(e) => {
-                            e.currentTarget.style.borderColor = '#93c5fd';
-                            e.currentTarget.style.boxShadow = '0 2px 6px rgba(0,0,0,0.05)';
+                            e.currentTarget.style.borderColor = 'var(--primary)';
+                            e.currentTarget.style.boxShadow = 'var(--shadow-sm)';
                           }}
                           onMouseLeave={(e) => {
-                            e.currentTarget.style.borderColor = '#e2e8f0';
+                            e.currentTarget.style.borderColor = 'var(--border)';
                             e.currentTarget.style.boxShadow = 'none';
                           }}
                         >
-                          <FolderIcon size={24} style={{ color: '#3b82f6', flexShrink: 0 }} />
+                          <FolderIcon size={24} style={{ color: 'var(--primary)', flexShrink: 0 }} />
                           <div style={{ overflow: 'hidden' }}>
-                            <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#1e293b', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <div style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
                               {f.name}
                             </div>
-                            <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                               {f.files_count ?? 0} archivos
                             </div>
                           </div>
@@ -675,7 +810,7 @@ export default function App() {
                               }}
                               aria-label={`Administrar acceso a ${f.name}`}
                               title="Administrar quién puede acceder"
-                              style={{ marginLeft: 'auto', border: '1px solid #cbd5e1', borderRadius: '6px', background: '#fff', padding: '6px', color: '#475569', cursor: 'pointer', flexShrink: 0 }}
+                              style={{ marginLeft: 'auto', border: '1px solid var(--border-strong)', borderRadius: '6px', background: 'var(--bg-surface-alt)', padding: '6px', color: 'var(--text-secondary)', cursor: 'pointer', flexShrink: 0 }}
                             >
                               <Shield size={15} />
                             </button>
@@ -688,7 +823,7 @@ export default function App() {
 
                 {/* Files Section */}
                 <div>
-                  <h2 style={{ fontSize: '0.9rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', marginBottom: '12px' }}>
+                  <h2 style={{ fontSize: '0.9rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '12px' }}>
                     Archivos ({files.length})
                   </h2>
 
@@ -696,14 +831,18 @@ export default function App() {
                     <div style={{
                       textAlign: 'center',
                       padding: '60px 20px',
-                      backgroundColor: '#ffffff',
+                      backgroundColor: 'var(--bg-surface)',
                       borderRadius: '8px',
-                      border: '1px dashed #cbd5e1'
+                      border: '1px dashed var(--border-strong)'
                     }}>
-                      <FileText size={40} style={{ color: '#cbd5e1', margin: '0 auto 12px' }} />
-                      <h3 style={{ fontSize: '1rem', fontWeight: 600, color: '#475569' }}>No hay archivos en esta carpeta</h3>
-                      <p style={{ fontSize: '0.85rem', color: '#94a3b8', marginTop: '4px' }}>
-                        Arrastra y suelta archivos aquí o utiliza el botón "Subir archivo".
+                      <FileText size={40} style={{ color: 'var(--text-muted)', margin: '0 auto 12px', opacity: 0.5 }} />
+                      <h3 style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                        {showingAssignedReviews ? 'No tienes documentos asignados para revisión' : 'No hay archivos en esta carpeta'}
+                      </h3>
+                      <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                        {showingAssignedReviews
+                          ? 'Cuando un editor solicite tu revisión sobre un documento, aparecerá aquí.'
+                          : 'Arrastra y suelta archivos aquí o utiliza el botón "Subir archivo".'}
                       </p>
                     </div>
                   ) : viewMode === 'grid' ? (
@@ -717,14 +856,15 @@ export default function App() {
                         <div
                           key={file.id}
                           style={{
-                            backgroundColor: '#ffffff',
+                            backgroundColor: 'var(--bg-surface)',
                             borderRadius: '10px',
-                            border: '1px solid #e2e8f0',
+                            border: '1px solid var(--border)',
                             padding: '16px',
                             display: 'flex',
                             flexDirection: 'column',
                             justifyContent: 'space-between',
-                            position: 'relative'
+                            position: 'relative',
+                            boxShadow: 'var(--shadow-sm)'
                           }}
                         >
                           {/* File Card Header */}
@@ -734,8 +874,8 @@ export default function App() {
                                 <div style={{
                                   padding: '8px',
                                   borderRadius: '6px',
-                                  backgroundColor: file.is_locked ? '#fef3c7' : '#eff6ff',
-                                  color: file.is_locked ? '#d97706' : '#2563eb'
+                                  backgroundColor: file.is_locked ? 'var(--warning-bg)' : 'var(--primary-light)',
+                                  color: file.is_locked ? 'var(--warning-text)' : 'var(--primary-text)'
                                 }}>
                                   <FileText size={20} />
                                 </div>
@@ -745,7 +885,7 @@ export default function App() {
                                     style={{
                                       fontSize: '0.9rem',
                                       fontWeight: 600,
-                                      color: '#0f172a',
+                                      color: 'var(--text-main)',
                                       cursor: 'pointer',
                                       wordBreak: 'break-word'
                                     }}
@@ -758,8 +898,8 @@ export default function App() {
                                     fontWeight: 700,
                                     padding: '1px 6px',
                                     borderRadius: '4px',
-                                    backgroundColor: '#e2e8f0',
-                                    color: '#475569',
+                                    backgroundColor: 'var(--badge-bg)',
+                                    color: 'var(--badge-text)',
                                     marginTop: '2px'
                                   }}>
                                     v{file.version_number}
@@ -769,7 +909,7 @@ export default function App() {
 
                               {/* Lock status icon */}
                               {file.is_locked === 1 && (
-                                <div title={`En edición por ${file.locked_by_name}`} style={{ color: '#d97706' }}>
+                                <div title={`En edición por ${file.locked_by_name}`} style={{ color: 'var(--warning-text)' }}>
                                   <Lock size={16} />
                                 </div>
                               )}
@@ -794,18 +934,18 @@ export default function App() {
                             )}
 
                             {/* Meta info */}
-                            <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '6px' }}>
+                            <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '6px' }}>
                               <div>Tamaño: {(file.size_bytes / 1024).toFixed(1)} KB</div>
                               <div>Por: {file.author_name || 'Desconocido'}</div>
                               {file.comment && (
                                 <div style={{
                                   marginTop: '6px',
                                   padding: '4px 8px',
-                                  backgroundColor: '#f8fafc',
+                                  backgroundColor: 'var(--bg-surface-alt)',
                                   borderRadius: '4px',
                                   fontSize: '0.7rem',
                                   fontStyle: 'italic',
-                                  color: '#475569'
+                                  color: 'var(--text-secondary)'
                                 }}>
                                   "{file.comment}"
                                 </div>
@@ -820,7 +960,7 @@ export default function App() {
                             alignItems: 'center',
                             marginTop: '16px',
                             paddingTop: '12px',
-                            borderTop: '1px solid #f1f5f9'
+                            borderTop: '1px solid var(--border)'
                           }}>
                             <button
                               onClick={() => setSelectedFileId(file.id)}
@@ -830,7 +970,7 @@ export default function App() {
                                 gap: '4px',
                                 fontSize: '0.8rem',
                                 fontWeight: 600,
-                                color: '#2563eb',
+                                color: 'var(--primary-text)',
                                 background: 'none',
                                 border: 'none',
                                 cursor: 'pointer'
@@ -841,6 +981,26 @@ export default function App() {
                             </button>
 
                             <div style={{ display: 'flex', gap: '6px' }}>
+                              {file.can_write && currentUser && ['admin', 'editor'].includes(currentUser.role) && (
+                                <button
+                                  type="button"
+                                  onClick={() => setRenamingFile({ id: file.id, name: file.name })}
+                                  title="Renombrar archivo"
+                                  aria-label={`Renombrar ${file.name}`}
+                                  style={{
+                                    padding: '6px',
+                                    borderRadius: '4px',
+                                    border: '1px solid var(--border)',
+                                    backgroundColor: 'var(--bg-surface-alt)',
+                                    cursor: 'pointer',
+                                    color: 'var(--text-secondary)',
+                                    display: 'flex'
+                                  }}
+                                >
+                                  <Edit3 size={14} />
+                                </button>
+                              )}
+
                               <button
                                 onClick={() => setPreviewFile({ id: file.id, name: file.name, mimeType: file.mime_type })}
                                 title="Vista previa"
@@ -848,10 +1008,11 @@ export default function App() {
                                 style={{
                                   padding: '6px',
                                   borderRadius: '4px',
-                                  border: '1px solid #e2e8f0',
-                                  backgroundColor: '#ffffff',
+                                  border: '1px solid var(--border)',
+                                  backgroundColor: 'var(--bg-surface-alt)',
                                   cursor: 'pointer',
-                                  color: '#475569'
+                                  color: 'var(--text-secondary)',
+                                  display: 'flex'
                                 }}
                               >
                                 <Eye size={14} />
@@ -864,9 +1025,9 @@ export default function App() {
                                 style={{
                                   padding: '6px',
                                   borderRadius: '4px',
-                                  border: '1px solid #e2e8f0',
-                                  backgroundColor: '#ffffff',
-                                  color: '#475569',
+                                  border: '1px solid var(--border)',
+                                  backgroundColor: 'var(--bg-surface-alt)',
+                                  color: 'var(--text-secondary)',
                                   display: 'flex',
                                   cursor: 'pointer'
                                 }}
@@ -880,64 +1041,73 @@ export default function App() {
                     </div>
                   ) : (
                     /* List View */
-                    <div style={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+                    <div style={{ backgroundColor: 'var(--bg-surface)', borderRadius: '8px', border: '1px solid var(--border)', overflowX: 'auto' }}>
                       <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
-                        <thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                        <thead style={{ backgroundColor: 'var(--bg-surface-alt)', borderBottom: '1px solid var(--border)' }}>
                           <tr>
-                            <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Nombre</th>
-                            <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Versión</th>
-                            <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Estado</th>
-                            <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Tamaño</th>
-                            <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569' }}>Autor</th>
-                            <th style={{ padding: '12px 16px', fontWeight: 600, color: '#475569', textAlign: 'right' }}>Acciones</th>
+                            <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--text-secondary)' }}>Nombre</th>
+                            <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--text-secondary)' }}>Versión</th>
+                            <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--text-secondary)' }}>Estado</th>
+                            <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--text-secondary)' }}>Tamaño</th>
+                            <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--text-secondary)' }}>Autor</th>
+                            <th style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--text-secondary)', textAlign: 'right' }}>Acciones</th>
                           </tr>
                         </thead>
                         <tbody>
                           {files.map(file => (
-                            <tr key={file.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                            <tr key={file.id} style={{ borderBottom: '1px solid var(--border)' }}>
                               <td style={{ padding: '12px 16px' }}>
                                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                                  <FileText size={18} style={{ color: '#2563eb' }} />
+                                  <FileText size={18} style={{ color: 'var(--primary)' }} />
                                   <span
                                     onClick={() => setSelectedFileId(file.id)}
-                                    style={{ fontWeight: 500, color: '#0f172a', cursor: 'pointer' }}
+                                    style={{ fontWeight: 500, color: 'var(--text-main)', cursor: 'pointer' }}
                                   >
                                     {file.name}
                                   </span>
                                 </div>
                               </td>
                               <td style={{ padding: '12px 16px' }}>
-                                <span style={{ padding: '2px 6px', backgroundColor: '#e2e8f0', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 600 }}>
+                                <span style={{ padding: '2px 6px', backgroundColor: 'var(--badge-bg)', color: 'var(--badge-text)', borderRadius: '4px', fontSize: '0.75rem', fontWeight: 600 }}>
                                   v{file.version_number}
                                 </span>
                               </td>
                               <td style={{ padding: '12px 16px' }}>
                                 {file.is_locked ? (
-                                  <span style={{ color: '#d97706', fontSize: '0.75rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                  <span style={{ color: 'var(--warning-text)', fontSize: '0.75rem', fontWeight: 600, display: 'flex', alignItems: 'center', gap: '4px' }}>
                                     <Lock size={12} /> Bloqueado
                                   </span>
                                 ) : (
-                                  <span style={{ color: '#059669', fontSize: '0.75rem', fontWeight: 600 }}>
+                                  <span style={{ color: 'var(--success-text)', fontSize: '0.75rem', fontWeight: 600 }}>
                                     Disponible
                                   </span>
                                 )}
                               </td>
-                              <td style={{ padding: '12px 16px', color: '#64748b' }}>
+                              <td style={{ padding: '12px 16px', color: 'var(--text-muted)' }}>
                                 {(file.size_bytes / 1024).toFixed(1)} KB
                               </td>
-                              <td style={{ padding: '12px 16px', color: '#64748b' }}>
+                              <td style={{ padding: '12px 16px', color: 'var(--text-muted)' }}>
                                 {file.author_name}
                               </td>
-                              <td style={{ padding: '12px 16px', textAlign: 'right' }}>
+                              <td style={{ padding: '12px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                                {file.can_write && currentUser && ['admin', 'editor'].includes(currentUser.role) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setRenamingFile({ id: file.id, name: file.name })}
+                                    style={{ background: 'none', border: 'none', color: 'var(--text-secondary)', fontWeight: 600, cursor: 'pointer', marginRight: '10px' }}
+                                  >
+                                    Renombrar
+                                  </button>
+                                )}
                                 <button
                                   onClick={() => setSelectedFileId(file.id)}
-                                  style={{ background: 'none', border: 'none', color: '#2563eb', fontWeight: 600, cursor: 'pointer', marginRight: '8px' }}
+                                  style={{ background: 'none', border: 'none', color: 'var(--primary-text)', fontWeight: 600, cursor: 'pointer', marginRight: '10px' }}
                                 >
                                   Detalles
                                 </button>
                                 <button
                                   onClick={() => api.files.downloadCurrent(file.id, file.name).catch(err => showToast(err.message, 'error'))}
-                                  style={{ color: '#64748b', textDecoration: 'none', background: 'none', border: 'none', cursor: 'pointer' }}
+                                  style={{ color: 'var(--text-muted)', background: 'none', border: 'none', cursor: 'pointer' }}
                                 >
                                   Descargar
                                 </button>
@@ -961,7 +1131,13 @@ export default function App() {
 
         {/* Admin View (RF-02, RF-11, RF-12, RF-21) */}
         {currentView === 'admin' && currentUser?.role === 'admin' && (
-          <AdminView tab={adminTab} setTab={setAdminTab} showToast={showToast} />
+          <AdminPanel
+            tab={adminTab}
+            setTab={setAdminTab}
+            currentUser={currentUser}
+            showToast={showToast}
+            onOpenExplorer={() => { setCurrentView('explorer'); loadFolder(null); }}
+          />
         )}
           </>
         )}
@@ -970,8 +1146,12 @@ export default function App() {
       {/* Login Modal */}
       {showLoginModal && (
         <LoginModal
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
           onLoginSuccess={(user) => {
             setCurrentUser(user);
+            applyUserTheme(user);
+            setCurrentView('explorer');
             setShowLoginModal(false);
             loadFolder(null);
             loadNotifications();
@@ -1007,6 +1187,19 @@ export default function App() {
         />
       )}
 
+      {/* Rename File Modal */}
+      {renamingFile && (
+        <RenameFileModal
+          file={renamingFile}
+          onClose={() => setRenamingFile(null)}
+          onRenamed={() => {
+            setRenamingFile(null);
+            showToast('Nombre del documento actualizado.');
+            loadFolder(currentFolderId);
+          }}
+        />
+      )}
+
       {/* File Details / Version Timeline Modal */}
       {selectedFileId !== null && (
         <FileDetailModal
@@ -1014,7 +1207,8 @@ export default function App() {
           currentUser={currentUser}
           onClose={() => {
             setSelectedFileId(null);
-            loadFolder(currentFolderId);
+            if (showingAssignedReviews) loadAssignedReviews();
+            else loadFolder(currentFolderId);
             loadTagCatalog();
           }}
           showToast={showToast}
@@ -1091,25 +1285,25 @@ function SharedFilePage({ token, info, error }: { token: string; info: any; erro
   };
 
   return (
-    <section style={{ maxWidth: '900px', margin: '32px auto', background: '#fff', borderRadius: '12px', padding: '28px', boxShadow: '0 4px 16px rgba(15,23,42,0.08)' }}>
-      <a href="/" style={{ color: '#2563eb', fontSize: '0.9rem', textDecoration: 'none' }}>← Volver a mis documentos</a>
-      <h2 style={{ margin: '18px 0 6px', color: '#0f172a' }}>Documento compartido</h2>
+    <section style={{ maxWidth: '900px', margin: '32px auto', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', padding: '28px', boxShadow: 'var(--shadow-md)' }}>
+      <a href="/" style={{ color: 'var(--primary-text)', fontSize: '0.9rem', textDecoration: 'none' }}>← Volver a mis documentos</a>
+      <h2 style={{ margin: '18px 0 6px', color: 'var(--text-main)' }}>Documento compartido</h2>
       {error ? (
-        <p role="alert" style={{ color: '#b91c1c' }}>{error}</p>
+        <p role="alert" style={{ color: 'var(--danger-text)' }}>{error}</p>
       ) : !info ? (
-        <p role="status" style={{ color: '#64748b' }}>Comprobando el acceso al documento...</p>
+        <p role="status" style={{ color: 'var(--text-muted)' }}>Comprobando el acceso al documento...</p>
       ) : (
         <>
-          <p style={{ color: '#334155', marginBottom: '4px' }}>{info.fileName}</p>
-          <p style={{ color: '#64748b', fontSize: '0.875rem', marginTop: 0 }}>
+          <p style={{ color: 'var(--text-secondary)', marginBottom: '4px' }}>{info.fileName}</p>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginTop: 0 }}>
             Versión {info.versionNumber} · Enlace válido hasta {new Date(info.expiresAt).toLocaleString()}
           </p>
-          {actionError && <p role="alert" style={{ color: '#b91c1c' }}>{actionError}</p>}
+          {actionError && <p role="alert" style={{ color: 'var(--danger-text)' }}>{actionError}</p>}
           <div style={{ display: 'flex', gap: '10px', margin: '20px 0' }}>
-            <button type="button" onClick={openFile} disabled={isOpening} style={{ padding: '10px 16px', background: '#2563eb', color: '#fff', border: 0, borderRadius: '6px', cursor: 'pointer' }}>
+            <button type="button" onClick={openFile} disabled={isOpening} style={{ padding: '10px 16px', background: 'var(--primary)', color: '#fff', border: 0, borderRadius: '6px', cursor: 'pointer' }}>
               {isOpening ? 'Abriendo...' : previewUrl ? 'Volver a abrir' : 'Abrir documento'}
             </button>
-            <button type="button" onClick={downloadFile} style={{ padding: '10px 16px', background: '#f1f5f9', color: '#0f172a', border: 0, borderRadius: '6px', cursor: 'pointer' }}>
+            <button type="button" onClick={downloadFile} style={{ padding: '10px 16px', background: 'var(--bg-surface-alt)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', cursor: 'pointer' }}>
               Descargar
             </button>
           </div>
@@ -1117,7 +1311,7 @@ function SharedFilePage({ token, info, error }: { token: string; info: any; erro
             <iframe
               title={`Vista de ${info.fileName}`}
               src={previewUrl}
-              style={{ width: '100%', height: '65vh', border: '1px solid #e2e8f0', borderRadius: '8px' }}
+              style={{ width: '100%', height: '65vh', border: '1px solid var(--border)', borderRadius: '8px' }}
             />
           )}
         </>
@@ -1126,7 +1320,12 @@ function SharedFilePage({ token, info, error }: { token: string; info: any; erro
   );
 }
 
-function LoginModal({ onLoginSuccess, onQuickLogin }: { onLoginSuccess: (u: User) => void; onQuickLogin: (u: string) => void }) {
+function LoginModal({ theme, onToggleTheme, onLoginSuccess, onQuickLogin }: {
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  onLoginSuccess: (u: User) => void;
+  onQuickLogin: (u: string) => void;
+}) {
   const [username, setUsername] = useState('admin');
   const [password, setPassword] = useState('Password123!');
   const [error, setError] = useState<string | null>(null);
@@ -1144,50 +1343,65 @@ function LoginModal({ onLoginSuccess, onQuickLogin }: { onLoginSuccess: (u: User
 
   return (
     <div style={{
-      position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.6)',
+      position: 'fixed', inset: 0, backgroundColor: 'var(--bg-overlay)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px'
     }}>
-      <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', width: '100%', maxWidth: '440px', padding: '28px' }}>
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0f172a', textAlign: 'center', marginBottom: '8px' }}>
+      <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '440px', padding: '28px', boxShadow: 'var(--shadow-lg)' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '4px' }}>
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            style={{
+              display: 'flex', alignItems: 'center', gap: '5px', padding: '5px 10px', borderRadius: '6px',
+              border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)',
+              fontSize: '0.75rem', cursor: 'pointer'
+            }}
+          >
+            {theme === 'light' ? <Moon size={14} /> : <Sun size={14} />}
+            <span>{theme === 'light' ? 'Modo oscuro' : 'Modo claro'}</span>
+          </button>
+        </div>
+
+        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)', textAlign: 'center', marginBottom: '8px' }}>
           Gestión Documental
         </h2>
-        <p style={{ fontSize: '0.85rem', color: '#64748b', textAlign: 'center', marginBottom: '20px' }}>
+        <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '20px' }}>
           Plataforma web con control de versiones inmutable
         </p>
 
         {error && (
-          <div style={{ padding: '8px 12px', backgroundColor: '#fee2e2', color: '#b91c1c', borderRadius: '6px', fontSize: '0.85rem', marginBottom: '14px' }}>
+          <div style={{ padding: '8px 12px', backgroundColor: 'var(--danger-bg)', color: 'var(--danger-text)', borderRadius: '6px', fontSize: '0.85rem', marginBottom: '14px' }}>
             {error}
           </div>
         )}
 
         <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: '12px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>Usuario</label>
+            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>Usuario</label>
             <input
               type="text"
               value={username}
               onChange={e => setUsername(e.target.value)}
               required
-              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
             />
           </div>
 
           <div style={{ marginBottom: '20px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>Contraseña</label>
+            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>Contraseña</label>
             <input
               type="password"
               value={password}
               onChange={e => setPassword(e.target.value)}
               required
-              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
             />
           </div>
 
           <button
             type="submit"
             style={{
-              width: '100%', backgroundColor: '#2563eb', color: '#ffffff', border: 'none',
+              width: '100%', backgroundColor: 'var(--primary)', color: '#ffffff', border: 'none',
               padding: '10px', borderRadius: '6px', fontWeight: 600, cursor: 'pointer'
             }}
           >
@@ -1195,32 +1409,32 @@ function LoginModal({ onLoginSuccess, onQuickLogin }: { onLoginSuccess: (u: User
           </button>
         </form>
 
-        <div style={{ marginTop: '24px', paddingTop: '16px', borderTop: '1px solid #e2e8f0' }}>
-          <p style={{ fontSize: '0.75rem', fontWeight: 600, color: '#64748b', textTransform: 'uppercase', marginBottom: '8px', textAlign: 'center' }}>
+        <div style={{ marginTop: '24px', paddingTop: '16px', borderTop: '1px solid var(--border)' }}>
+          <p style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px', textAlign: 'center' }}>
             Acceso Rápido por Rol
           </p>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
             <button
               onClick={() => onQuickLogin('admin')}
-              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', cursor: 'pointer' }}
+              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer' }}
             >
               👑 Administrador
             </button>
             <button
               onClick={() => onQuickLogin('editor')}
-              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', cursor: 'pointer' }}
+              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer' }}
             >
               ✍️ Editor
             </button>
             <button
               onClick={() => onQuickLogin('revisor')}
-              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', cursor: 'pointer' }}
+              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer' }}
             >
               🔍 Revisor
             </button>
             <button
               onClick={() => onQuickLogin('lector')}
-              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#f8fafc', cursor: 'pointer' }}
+              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer' }}
             >
               📖 Lector
             </button>
@@ -1270,17 +1484,16 @@ function UploadModal({ folderId, onClose, onUploadSuccess }: { folderId: number 
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="upload-dialog-title" style={{
-      position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.6)',
+      position: 'fixed', inset: 0, backgroundColor: 'var(--bg-overlay)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px'
     }}>
-      <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', width: '100%', maxWidth: '500px', padding: '24px' }}>
+      <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '500px', padding: '24px', boxShadow: 'var(--shadow-lg)' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-          <h3 id="upload-dialog-title" style={{ fontSize: '1.1rem', fontWeight: 700 }}>Subir nuevo documento</h3>
-          <button type="button" onClick={onClose} disabled={isUploading} aria-label="Cerrar ventana" style={{ border: 'none', background: 'none', cursor: 'pointer' }}><X size={20} /></button>
+          <h3 id="upload-dialog-title" style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--text-main)' }}>Subir nuevo documento</h3>
+          <button type="button" onClick={onClose} disabled={isUploading} aria-label="Cerrar ventana" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
         </div>
 
         <form onSubmit={handleUpload}>
-          {/* Drag & Drop Box */}
           <div
             onDragOver={e => e.preventDefault()}
             onDrop={handleDrop}
@@ -1295,24 +1508,24 @@ function UploadModal({ folderId, onClose, onUploadSuccess }: { folderId: number 
               }
             }}
             style={{
-              border: '2px dashed #93c5fd',
+              border: '2px dashed var(--primary)',
               borderRadius: '8px',
               padding: '30px 20px',
               textAlign: 'center',
-              backgroundColor: '#f8fafc',
+              backgroundColor: 'var(--bg-surface-alt)',
               cursor: 'pointer',
               marginBottom: '16px'
             }}
             onClick={() => document.getElementById('fileInput')?.click()}
           >
-            <Upload size={32} style={{ color: '#2563eb', margin: '0 auto 8px' }} />
-            <p style={{ fontSize: '0.875rem', fontWeight: 600, color: '#1e293b' }}>
+            <Upload size={32} style={{ color: 'var(--primary)', margin: '0 auto 8px' }} />
+            <p style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--text-main)' }}>
               {selectedFile ? selectedFile.name : 'Arrastra y suelta tu archivo aquí'}
             </p>
-            <p style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '4px' }}>
+            <p style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginTop: '4px' }}>
               {selectedFile ? `${(selectedFile.size / 1024).toFixed(1)} KB` : 'o haz clic para explorar en tu equipo'}
             </p>
-            <p id="upload-file-help" style={{ fontSize: '0.75rem', color: '#475569', marginTop: '4px' }}>
+            <p id="upload-file-help" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
               Puedes subir documentos de hasta 500 MB.
             </p>
             <input
@@ -1326,7 +1539,7 @@ function UploadModal({ folderId, onClose, onUploadSuccess }: { folderId: number 
           </div>
 
           <div style={{ marginBottom: '16px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: '#334155', marginBottom: '4px' }}>
+            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
               Comentario obligatorio sobre el documento (RF-06) *
             </label>
             <input
@@ -1336,11 +1549,10 @@ function UploadModal({ folderId, onClose, onUploadSuccess }: { folderId: number 
               value={comment}
               onChange={e => setComment(e.target.value)}
               placeholder="Ej: Versión 1.0 lista para revisión interna"
-              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)', fontSize: '0.85rem' }}
             />
           </div>
 
-          {/* Progress Bar */}
           {isUploading && (
             <div style={{ marginBottom: '16px' }}>
               <div
@@ -1349,23 +1561,23 @@ function UploadModal({ folderId, onClose, onUploadSuccess }: { folderId: number 
                 aria-valuemin={0}
                 aria-valuemax={100}
                 aria-valuenow={progress}
-                style={{ height: '8px', backgroundColor: '#e2e8f0', borderRadius: '4px', overflow: 'hidden' }}
+                style={{ height: '8px', backgroundColor: 'var(--bg-surface-alt)', borderRadius: '4px', overflow: 'hidden' }}
               >
-                <div style={{ width: `${progress}%`, height: '100%', backgroundColor: '#2563eb', transition: 'width 0.3s' }} />
+                <div style={{ width: `${progress}%`, height: '100%', backgroundColor: 'var(--primary)', transition: 'width 0.3s' }} />
               </div>
-              <p role="status" aria-live="polite" style={{ fontSize: '0.75rem', color: '#334155', marginTop: '4px', textAlign: 'right' }}>
+              <p role="status" aria-live="polite" style={{ fontSize: '0.75rem', color: 'var(--text-secondary)', marginTop: '4px', textAlign: 'right' }}>
                 {progress < 100 ? `Enviando documento... ${progress}%` : 'Documento enviado. Guardando...'}
               </p>
             </div>
           )}
-          {uploadError && <p role="alert" style={{ color: '#b91c1c', marginBottom: '14px' }}>{uploadError}</p>}
+          {uploadError && <p role="alert" style={{ color: 'var(--danger-text)', marginBottom: '14px' }}>{uploadError}</p>}
 
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
             <button
               type="button"
               onClick={onClose}
               disabled={isUploading}
-              style={{ padding: '8px 16px', borderRadius: '6px', border: '1px solid #cbd5e1', backgroundColor: '#ffffff', cursor: 'pointer' }}
+              style={{ padding: '8px 16px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', cursor: 'pointer' }}
             >
               Cancelar
             </button>
@@ -1374,7 +1586,7 @@ function UploadModal({ folderId, onClose, onUploadSuccess }: { folderId: number 
               disabled={!selectedFile || isUploading}
               style={{
                 padding: '8px 16px', borderRadius: '6px', border: 'none',
-                backgroundColor: !selectedFile || isUploading ? '#94a3b8' : '#2563eb',
+                backgroundColor: !selectedFile || isUploading ? 'var(--text-muted)' : 'var(--primary)',
                 color: '#ffffff', fontWeight: 600, cursor: 'pointer'
               }}
             >
@@ -1404,14 +1616,14 @@ function NewFolderModal({ parentId, onClose, onCreateSuccess }: { parentId: numb
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="new-folder-title" style={{
-      position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.6)',
+      position: 'fixed', inset: 0, backgroundColor: 'var(--bg-overlay)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px'
     }}>
-      <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', width: '100%', maxWidth: '400px', padding: '24px' }}>
-        <h3 id="new-folder-title" style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '16px' }}>Crear nueva carpeta</h3>
+      <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '400px', padding: '24px', boxShadow: 'var(--shadow-lg)' }}>
+        <h3 id="new-folder-title" style={{ fontSize: '1.1rem', fontWeight: 700, marginBottom: '16px', color: 'var(--text-main)' }}>Crear nueva carpeta</h3>
         <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: '16px' }}>
-            <label htmlFor="new-folder-name" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px' }}>Nombre de la carpeta</label>
+            <label htmlFor="new-folder-name" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, marginBottom: '4px', color: 'var(--text-secondary)' }}>Nombre de la carpeta</label>
             <input
               id="new-folder-name"
               type="text"
@@ -1419,13 +1631,77 @@ function NewFolderModal({ parentId, onClose, onCreateSuccess }: { parentId: numb
               value={name}
               onChange={e => setName(e.target.value)}
               placeholder="Ej: Contabilidad 2026"
-              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
             />
           </div>
-          {errorMessage && <p role="alert" style={{ color: '#b91c1c' }}>{errorMessage}</p>}
+          {errorMessage && <p role="alert" style={{ color: 'var(--danger-text)', marginBottom: '10px' }}>{errorMessage}</p>}
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
-            <button type="button" onClick={onClose} style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid #cbd5e1' }}>Cancelar</button>
-            <button type="submit" style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', backgroundColor: '#2563eb', color: '#fff', fontWeight: 600 }}>Crear</button>
+            <button type="button" onClick={onClose} style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', cursor: 'pointer' }}>Cancelar</button>
+            <button type="submit" style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>Crear</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+function RenameFileModal({ file, onClose, onRenamed }: { file: { id: number; name: string }; onClose: () => void; onRenamed: () => void }) {
+  const [newName, setNewName] = useState(file.name);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newName.trim();
+    if (!trimmed) {
+      setErrorMessage('El nombre del documento no puede estar vacío.');
+      return;
+    }
+    setSubmitting(true);
+    setErrorMessage(null);
+    try {
+      await api.files.update(file.id, { name: trimmed });
+      onRenamed();
+    } catch (err: any) {
+      setErrorMessage(err.message || 'No se pudo renombrar el documento.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div role="dialog" aria-modal="true" aria-labelledby="rename-file-title" style={{
+      position: 'fixed', inset: 0, backgroundColor: 'var(--bg-overlay)',
+      display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: '16px'
+    }}>
+      <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '440px', padding: '24px', boxShadow: 'var(--shadow-lg)' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+          <h3 id="rename-file-title" style={{ fontSize: '1.05rem', fontWeight: 700, color: 'var(--text-main)' }}>Renombrar documento</h3>
+          <button type="button" onClick={onClose} aria-label="Cerrar" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
+        </div>
+        <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginBottom: '12px' }}>
+          Cambiar el nombre no crea una nueva versión ni modifica el contenido ni el historial anterior.
+        </p>
+        <form onSubmit={handleSubmit}>
+          <div style={{ marginBottom: '14px' }}>
+            <label htmlFor="rename-file-input" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+              Nuevo nombre del archivo
+            </label>
+            <input
+              id="rename-file-input"
+              type="text"
+              required
+              value={newName}
+              onChange={e => setNewName(e.target.value)}
+              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
+            />
+          </div>
+          {errorMessage && <p role="alert" style={{ color: 'var(--danger-text)', fontSize: '0.82rem', marginBottom: '10px' }}>{errorMessage}</p>}
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
+            <button type="button" onClick={onClose} style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', cursor: 'pointer' }}>Cancelar</button>
+            <button type="submit" disabled={submitting} style={{ padding: '8px 16px', borderRadius: '6px', border: 'none', backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer' }}>
+              {submitting ? 'Guardando...' : 'Guardar nombre'}
+            </button>
           </div>
         </form>
       </div>
@@ -1441,7 +1717,11 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
   const [reviewers, setReviewers] = useState<any[]>([]);
   const [tagCatalog, setTagCatalog] = useState<any[]>([]);
   const [activeTab, setActiveTab] = useState<'timeline' | 'diff' | 'comments' | 'review' | 'tags'>('timeline');
-  
+
+  // Rename inline state
+  const [isRenaming, setIsRenaming] = useState(false);
+  const [renameValue, setRenameValue] = useState('');
+
   // New version form
   const [showNewVersionBox, setShowNewVersionBox] = useState(false);
   const [newVersionFile, setNewVersionFile] = useState<File | null>(null);
@@ -1449,7 +1729,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
   const [isUploadingVersion, setIsUploadingVersion] = useState(false);
   const [versionUploadProgress, setVersionUploadProgress] = useState(0);
   const [versionUploadError, setVersionUploadError] = useState<string | null>(null);
-  
+
   // Diff selection
   const [diffVA, setDiffVA] = useState<number>(1);
   const [diffVB, setDiffVB] = useState<number>(1);
@@ -1488,6 +1768,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
         api.users.directory()
       ]);
       setFile(fileData.file);
+      setRenameValue(fileData.file.name);
       setVersions(verData.versions || []);
       if (verData.versions.length >= 2) {
         setDiffVA(verData.versions[1].version_number);
@@ -1500,6 +1781,23 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
       setMentionDirectory(directoryData.users || []);
     } catch (err: any) {
       showToast(err.message, 'error');
+    }
+  };
+
+  const handleRenameSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = renameValue.trim();
+    if (!trimmed) {
+      showToast('El nombre del documento no puede estar vacío.', 'error');
+      return;
+    }
+    try {
+      await api.files.update(fileId, { name: trimmed });
+      setIsRenaming(false);
+      await loadData();
+      showToast('Documento renombrado correctamente.');
+    } catch (err: any) {
+      showToast(err.message || 'No se pudo renombrar el documento.', 'error');
     }
   };
 
@@ -1697,56 +1995,79 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
 
   if (!file) return null;
 
+  const canWrite = Boolean(file.can_write && currentUser && ['admin', 'editor'].includes(currentUser.role));
+  const canDownloadHistory = file.capabilities?.can_download_history ?? file.can_download_history ?? true;
+  const canComment = Boolean(currentUser && ['admin', 'editor', 'reviewer'].includes(currentUser.role));
+
   return (
     <div style={{
-      position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.6)',
+      position: 'fixed', inset: 0, backgroundColor: 'var(--bg-overlay)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px'
     }}>
       <div style={{
-        backgroundColor: '#ffffff', borderRadius: '12px', width: '100%', maxWidth: '850px',
-        maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden'
+        backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '850px',
+        maxHeight: '90vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: 'var(--shadow-lg)'
       }}>
         {/* Modal Header */}
-        <div style={{ padding: '20px 24px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: '#0f172a' }}>{file.name}</h2>
-              <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', backgroundColor: '#2563eb', color: '#ffffff' }}>
-                v{file.version_number} (Vigente)
-              </span>
-            </div>
-            <p style={{ fontSize: '0.8rem', color: '#64748b', marginTop: '4px' }}>
+        <div style={{ padding: '20px 24px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+          <div style={{ flex: 1 }}>
+            {isRenaming ? (
+              <form onSubmit={handleRenameSubmit} style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center' }}>
+                <input
+                  type="text"
+                  value={renameValue}
+                  onChange={e => setRenameValue(e.target.value)}
+                  aria-label="Nuevo nombre del documento"
+                  required
+                  style={{ flex: '1 1 260px', padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-strong)', fontSize: '0.95rem' }}
+                />
+                <button type="submit" style={{ padding: '6px 12px', borderRadius: '6px', border: 'none', backgroundColor: 'var(--primary)', color: '#fff', fontWeight: 600, cursor: 'pointer', fontSize: '0.82rem' }}>
+                  Guardar
+                </button>
+                <button type="button" onClick={() => { setIsRenaming(false); setRenameValue(file.name); }} style={{ padding: '6px 10px', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer', fontSize: '0.82rem' }}>
+                  Cancelar
+                </button>
+              </form>
+            ) : (
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)', wordBreak: 'break-word' }}>{file.name}</h2>
+                <span style={{ fontSize: '0.75rem', fontWeight: 700, padding: '2px 8px', borderRadius: '4px', backgroundColor: 'var(--primary)', color: '#ffffff' }}>
+                  v{file.version_number} (Vigente)
+                </span>
+              </div>
+            )}
+            <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '4px' }}>
               Carpeta: {file.folder_name || 'Raíz (Inicio)'} • {(file.size_bytes / 1024).toFixed(1)} KB • Por {file.author_name}
             </p>
           </div>
-          <button onClick={onClose} aria-label="Cerrar modal" style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#64748b' }}><X size={20} /></button>
+          <button onClick={onClose} aria-label="Cerrar modal" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
         </div>
 
         {/* Lock Banner (RF-08) */}
         {file.is_locked ? (
-          <div style={{ padding: '10px 24px', backgroundColor: '#fef3c7', borderBottom: '1px solid #fde68a', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', color: '#92400e' }}>
+          <div style={{ padding: '10px 24px', backgroundColor: 'var(--warning-bg)', borderBottom: '1px solid var(--warning-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.85rem', color: 'var(--warning-text)' }}>
               <Lock size={16} />
               <span>Bloqueado para edición por <strong>{file.locked_by_name}</strong> desde {new Date(file.locked_at).toLocaleTimeString('es-ES')}.</span>
             </div>
-            {currentUser && (currentUser.id === file.locked_by_id || currentUser.role === 'admin') && (
+            {canWrite && (currentUser?.id === file.locked_by_id || currentUser?.role === 'admin') && (
               <button
                 onClick={handleToggleLock}
-                style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid #b45309', backgroundColor: '#ffffff', color: '#b45309', fontWeight: 600, cursor: 'pointer' }}
+                style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid var(--warning-border)', backgroundColor: 'var(--bg-surface)', color: 'var(--warning-text)', fontWeight: 600, cursor: 'pointer' }}
               >
                 Liberar bloqueo
               </button>
             )}
           </div>
         ) : (
-          <div style={{ padding: '10px 24px', backgroundColor: '#f0fdf4', borderBottom: '1px solid #bbf7d0', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-            <span style={{ fontSize: '0.85rem', color: '#166534', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <CheckCircle size={16} /> Archivo disponible para consulta y edición.
+          <div style={{ padding: '10px 24px', backgroundColor: 'var(--success-bg)', borderBottom: '1px solid var(--success-border)', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+            <span style={{ fontSize: '0.85rem', color: 'var(--success-text)', display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <CheckCircle size={16} /> Archivo disponible para consulta{canWrite ? ' y edición' : ''}.
             </span>
-            {currentUser && ['admin', 'editor'].includes(currentUser.role) && (
+            {canWrite && (
               <button
                 onClick={handleToggleLock}
-                style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid #166534', backgroundColor: '#ffffff', color: '#166534', fontWeight: 600, cursor: 'pointer' }}
+                style={{ padding: '4px 10px', fontSize: '0.75rem', borderRadius: '4px', border: '1px solid var(--success-border)', backgroundColor: 'var(--bg-surface)', color: 'var(--success-text)', fontWeight: 600, cursor: 'pointer' }}
               >
                 Bloquear para editar
               </button>
@@ -1755,10 +2076,10 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
         )}
 
         {/* Action Toolbar */}
-        <div style={{ padding: '12px 24px', backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+        <div style={{ padding: '12px 24px', backgroundColor: 'var(--bg-surface-alt)', borderBottom: '1px solid var(--border)', display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
           <button
             onClick={handleToggleFollow}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', backgroundColor: file.is_following ? '#eff6ff' : '#fff', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px', backgroundColor: file.is_following ? 'var(--primary-light)' : 'var(--bg-surface)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
           >
             <Bell size={14} /> {file.is_following ? 'Dejar de seguir' : 'Avisarme de cambios'}
           </button>
@@ -1766,64 +2087,75 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
             onClick={() => api.files.downloadCurrent(fileId, file.name).catch(err => showToast(err.message, 'error'))}
             style={{
               display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
-              backgroundColor: '#2563eb', color: '#ffffff', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, border: 'none', cursor: 'pointer'
+              backgroundColor: 'var(--primary)', color: '#ffffff', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, border: 'none', cursor: 'pointer'
             }}
           >
             <Download size={14} /> Descargar vigente
           </button>
 
-          {currentUser && ['admin', 'editor'].includes(currentUser.role) && (
-            <button
-              onClick={() => setShowNewVersionBox(!showNewVersionBox)}
-              style={{
-                display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
-                backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer'
-              }}
-            >
-              <Upload size={14} /> Subir nueva versión
-            </button>
-          )}
+          {canWrite && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsRenaming(!isRenaming)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
+                  backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer'
+                }}
+              >
+                <Edit3 size={14} /> Renombrar
+              </button>
 
-          <button
-            onClick={handleShare}
-            style={{
-              display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
-              backgroundColor: '#ffffff', border: '1px solid #cbd5e1', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer'
-            }}
-          >
-            <Share2 size={14} /> Compartir enlace
-          </button>
+              <button
+                onClick={() => setShowNewVersionBox(!showNewVersionBox)}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
+                  backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer'
+                }}
+              >
+                <Upload size={14} /> Subir nueva versión
+              </button>
 
-          {currentUser && ['admin', 'editor'].includes(currentUser.role) && (
-            <button
-              onClick={handleDelete}
-              style={{
-                display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
-                backgroundColor: '#ffffff', border: '1px solid #fca5a5', borderRadius: '6px', fontSize: '0.8rem', color: '#dc2626', fontWeight: 600, cursor: 'pointer', marginLeft: 'auto'
-              }}
-            >
-              <Trash2 size={14} /> Enviar a papelera
-            </button>
+              <button
+                onClick={handleShare}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
+                  backgroundColor: 'var(--bg-surface)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer'
+                }}
+              >
+                <Share2 size={14} /> Compartir enlace
+              </button>
+
+              <button
+                onClick={handleDelete}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
+                  backgroundColor: 'var(--danger-bg)', border: '1px solid var(--danger-border)', borderRadius: '6px', fontSize: '0.8rem', color: 'var(--danger-text)', fontWeight: 600, cursor: 'pointer', marginLeft: 'auto'
+                }}
+              >
+                <Trash2 size={14} /> Enviar a papelera
+              </button>
+            </>
           )}
         </div>
 
         {/* Share link box */}
         {shareLink && (
-          <div style={{ padding: '10px 24px', backgroundColor: '#eff6ff', borderBottom: '1px solid #bfdbfe', fontSize: '0.8rem' }}>
+          <div style={{ padding: '10px 24px', backgroundColor: 'var(--primary-light)', borderBottom: '1px solid var(--border)', fontSize: '0.8rem', color: 'var(--text-main)' }}>
             <strong>Enlace generado: </strong>
             <input
               type="text"
               readOnly
               value={shareLink}
-              style={{ width: '320px', padding: '4px 8px', borderRadius: '4px', border: '1px solid #cbd5e1', marginLeft: '8px' }}
+              style={{ width: '320px', maxWidth: '100%', padding: '4px 8px', borderRadius: '4px', border: '1px solid var(--border-strong)', marginLeft: '8px' }}
             />
           </div>
         )}
 
         {/* New Version Upload Box */}
-        {showNewVersionBox && (
-          <div style={{ padding: '16px 24px', backgroundColor: '#f1f5f9', borderBottom: '1px solid #cbd5e1' }}>
-            <h4 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '8px' }}>Publicar Versión {versions.length + 1}</h4>
+        {showNewVersionBox && canWrite && (
+          <div style={{ padding: '16px 24px', backgroundColor: 'var(--bg-surface-alt)', borderBottom: '1px solid var(--border)' }}>
+            <h4 style={{ fontSize: '0.875rem', fontWeight: 600, marginBottom: '8px', color: 'var(--text-main)' }}>Publicar Versión {versions.length + 1}</h4>
             <form onSubmit={handleUploadNewVersion} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
               <input
                 type="file"
@@ -1841,7 +2173,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
                 value={newVersionComment}
                 onChange={e => setNewVersionComment(e.target.value)}
                 placeholder="Comentario obligatorio sobre los cambios realizados *"
-                style={{ padding: '6px 10px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
+                style={{ padding: '6px 10px', borderRadius: '4px', border: '1px solid var(--border-strong)', fontSize: '0.85rem' }}
               />
               {isUploadingVersion && (
                 <div>
@@ -1851,23 +2183,23 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={versionUploadProgress}
-                    style={{ height: '8px', backgroundColor: '#e2e8f0', borderRadius: '4px', overflow: 'hidden' }}
+                    style={{ height: '8px', backgroundColor: 'var(--border)', borderRadius: '4px', overflow: 'hidden' }}
                   >
-                    <div style={{ width: `${versionUploadProgress}%`, height: '100%', backgroundColor: '#2563eb' }} />
+                    <div style={{ width: `${versionUploadProgress}%`, height: '100%', backgroundColor: 'var(--primary)' }} />
                   </div>
-                  <p role="status" aria-live="polite">
+                  <p role="status" aria-live="polite" style={{ color: 'var(--text-secondary)', fontSize: '0.78rem' }}>
                     {versionUploadProgress < 100
                       ? `Enviando documento... ${versionUploadProgress}%`
                       : 'Documento enviado. Guardando...'}
                   </p>
                 </div>
               )}
-              {versionUploadError && <p role="alert" style={{ color: '#b91c1c' }}>{versionUploadError}</p>}
+              {versionUploadError && <p role="alert" style={{ color: 'var(--danger-text)' }}>{versionUploadError}</p>}
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button
                   type="submit"
                   disabled={isUploadingVersion}
-                  style={{ padding: '6px 14px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+                  style={{ padding: '6px 14px', backgroundColor: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
                 >
                   {isUploadingVersion ? 'Enviando...' : 'Guardar y publicar versión'}
                 </button>
@@ -1875,7 +2207,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
                   type="button"
                   onClick={() => setShowNewVersionBox(false)}
                   disabled={isUploadingVersion}
-                  style={{ padding: '6px 12px', background: 'none', border: '1px solid #cbd5e1', borderRadius: '4px', fontSize: '0.8rem', cursor: 'pointer' }}
+                  style={{ padding: '6px 12px', background: 'var(--bg-surface)', color: 'var(--text-main)', border: '1px solid var(--border-strong)', borderRadius: '4px', fontSize: '0.8rem', cursor: 'pointer' }}
                 >
                   Cancelar
                 </button>
@@ -1885,12 +2217,12 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
         )}
 
         {/* Navigation Tabs */}
-        <div style={{ display: 'flex', borderBottom: '1px solid #e2e8f0', padding: '0 24px', backgroundColor: '#ffffff' }}>
+        <div style={{ display: 'flex', overflowX: 'auto', borderBottom: '1px solid var(--border)', padding: '0 24px', backgroundColor: 'var(--bg-surface)' }}>
           <button
             onClick={() => setActiveTab('timeline')}
             style={{
               padding: '12px 16px', border: 'none', background: 'none', fontWeight: activeTab === 'timeline' ? 700 : 500,
-              color: activeTab === 'timeline' ? '#2563eb' : '#64748b', borderBottom: activeTab === 'timeline' ? '2px solid #2563eb' : 'none', cursor: 'pointer'
+              color: activeTab === 'timeline' ? 'var(--primary-text)' : 'var(--text-muted)', borderBottom: activeTab === 'timeline' ? '2px solid var(--primary)' : 'none', cursor: 'pointer', whiteSpace: 'nowrap'
             }}
           >
             Historial de Versiones ({versions.length})
@@ -1899,7 +2231,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
             onClick={() => { setActiveTab('diff'); handleRunDiff(); }}
             style={{
               padding: '12px 16px', border: 'none', background: 'none', fontWeight: activeTab === 'diff' ? 700 : 500,
-              color: activeTab === 'diff' ? '#2563eb' : '#64748b', borderBottom: activeTab === 'diff' ? '2px solid #2563eb' : 'none', cursor: 'pointer'
+              color: activeTab === 'diff' ? 'var(--primary-text)' : 'var(--text-muted)', borderBottom: activeTab === 'diff' ? '2px solid var(--primary)' : 'none', cursor: 'pointer', whiteSpace: 'nowrap'
             }}
           >
             Comparar versiones
@@ -1908,7 +2240,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
             onClick={() => setActiveTab('comments')}
             style={{
               padding: '12px 16px', border: 'none', background: 'none', fontWeight: activeTab === 'comments' ? 700 : 500,
-              color: activeTab === 'comments' ? '#2563eb' : '#64748b', borderBottom: activeTab === 'comments' ? '2px solid #2563eb' : 'none', cursor: 'pointer'
+              color: activeTab === 'comments' ? 'var(--primary-text)' : 'var(--text-muted)', borderBottom: activeTab === 'comments' ? '2px solid var(--primary)' : 'none', cursor: 'pointer', whiteSpace: 'nowrap'
             }}
           >
             Comentarios ({comments.length})
@@ -1917,7 +2249,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
             onClick={() => setActiveTab('review')}
             style={{
               padding: '12px 16px', border: 'none', background: 'none', fontWeight: activeTab === 'review' ? 700 : 500,
-              color: activeTab === 'review' ? '#2563eb' : '#64748b', borderBottom: activeTab === 'review' ? '2px solid #2563eb' : 'none', cursor: 'pointer'
+              color: activeTab === 'review' ? 'var(--primary-text)' : 'var(--text-muted)', borderBottom: activeTab === 'review' ? '2px solid var(--primary)' : 'none', cursor: 'pointer', whiteSpace: 'nowrap'
             }}
           >
             Revisión {file.review_status && file.review_status !== 'none' ? `(${file.review_status === 'pending' ? 'pendiente' : file.review_status === 'reviewed' ? 'revisada' : 'con observaciones'})` : ''}
@@ -1926,7 +2258,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
             onClick={() => setActiveTab('tags')}
             style={{
               padding: '12px 16px', border: 'none', background: 'none', fontWeight: activeTab === 'tags' ? 700 : 500,
-              color: activeTab === 'tags' ? '#2563eb' : '#64748b', borderBottom: activeTab === 'tags' ? '2px solid #2563eb' : 'none', cursor: 'pointer'
+              color: activeTab === 'tags' ? 'var(--primary-text)' : 'var(--text-muted)', borderBottom: activeTab === 'tags' ? '2px solid var(--primary)' : 'none', cursor: 'pointer', whiteSpace: 'nowrap'
             }}
           >
             Etiquetas ({file.tags?.length || 0})
@@ -1937,56 +2269,62 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
         <div style={{ flex: 1, overflowY: 'auto', padding: '20px 24px' }}>
           {activeTab === 'timeline' && (
             <div style={{ position: 'relative', paddingLeft: '24px' }}>
-              {/* Vertical timeline line */}
-              <div style={{ position: 'absolute', left: '7px', top: '8px', bottom: '8px', width: '2px', backgroundColor: '#e2e8f0' }} />
+              {!canDownloadHistory && (
+                <div style={{ padding: '8px 12px', marginBottom: '14px', borderRadius: '6px', backgroundColor: 'var(--warning-bg)', color: 'var(--warning-text)', fontSize: '0.8rem' }}>
+                  Puedes consultar el historial de versiones, pero la descarga de versiones anteriores está restringida en esta carpeta.
+                </div>
+              )}
 
-              {versions.map((ver, idx) => (
+              <div style={{ position: 'absolute', left: '7px', top: '8px', bottom: '8px', width: '2px', backgroundColor: 'var(--border)' }} />
+
+              {versions.map((ver) => (
                 <div key={ver.id} style={{ position: 'relative', marginBottom: '24px' }}>
-                  {/* Timeline circle node */}
                   <div style={{
                     position: 'absolute', left: '-24px', top: '4px', width: '16px', height: '16px', borderRadius: '50%',
-                    backgroundColor: ver.is_current ? '#2563eb' : '#94a3b8', border: '3px solid #ffffff', boxShadow: '0 0 0 2px #e2e8f0'
+                    backgroundColor: ver.is_current ? 'var(--primary)' : 'var(--text-muted)', border: '3px solid var(--bg-surface)', boxShadow: '0 0 0 2px var(--border)'
                   }} />
 
-                  <div style={{ backgroundColor: '#ffffff', borderRadius: '8px', border: '1px solid #e2e8f0', padding: '14px' }}>
+                  <div style={{ backgroundColor: 'var(--bg-surface-alt)', borderRadius: '8px', border: '1px solid var(--border)', padding: '14px' }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
                       <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <h4 style={{ fontSize: '0.95rem', fontWeight: 700, color: '#0f172a' }}>
+                        <h4 style={{ fontSize: '0.95rem', fontWeight: 700, color: 'var(--text-main)' }}>
                           Versión {ver.version_number}
                         </h4>
                         {ver.is_current === 1 && (
-                          <span style={{ fontSize: '0.7rem', padding: '1px 6px', backgroundColor: '#dcfce7', color: '#15803d', borderRadius: '4px', fontWeight: 600 }}>
+                          <span style={{ fontSize: '0.7rem', padding: '1px 6px', backgroundColor: 'var(--success-bg)', color: 'var(--success-text)', borderRadius: '4px', fontWeight: 600 }}>
                             Vigente
                           </span>
                         )}
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: '#94a3b8' }}>
+                      <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
                         {new Date(ver.created_at).toLocaleString('es-ES')}
                       </div>
                     </div>
 
-                    <p style={{ fontSize: '0.85rem', color: '#334155', marginBottom: '8px', fontStyle: 'italic' }}>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', marginBottom: '8px', fontStyle: 'italic' }}>
                       "{ver.comment}"
                     </p>
 
-                    <div style={{ fontSize: '0.75rem', color: '#64748b', display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', display: 'flex', flexWrap: 'wrap', gap: '12px' }}>
                       <span>Autor: <strong>{ver.author_name}</strong></span>
                       <span>Tamaño: {(ver.size_bytes / 1024).toFixed(1)} KB</span>
                     </div>
 
-                    <div style={{ display: 'flex', gap: '8px', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #f1f5f9' }}>
-                      <button
-                        onClick={() => api.files.downloadVersion(fileId, ver.version_number, file.name).catch(err => showToast(err.message, 'error'))}
-                        style={{ fontSize: '0.75rem', color: '#2563eb', fontWeight: 600, textDecoration: 'none', background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
-                      >
-                        Descargar esta versión
-                      </button>
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid var(--border)' }}>
+                      {canDownloadHistory && (
+                        <button
+                          onClick={() => api.files.downloadVersion(fileId, ver.version_number, file.name).catch(err => showToast(err.message, 'error'))}
+                          style={{ fontSize: '0.75rem', color: 'var(--primary-text)', fontWeight: 600, background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                        >
+                          Descargar esta versión
+                        </button>
+                      )}
 
-                      {ver.is_current === 0 && currentUser && ['admin', 'editor'].includes(currentUser.role) && (
+                      {ver.is_current === 0 && canWrite && (
                         <button
                           onClick={() => handleRestoreVersion(ver.version_number)}
                           style={{
-                            fontSize: '0.75rem', color: '#d97706', fontWeight: 600, background: 'none', border: 'none',
+                            fontSize: '0.75rem', color: 'var(--warning-text)', fontWeight: 600, background: 'none', border: 'none',
                             cursor: 'pointer', marginLeft: 'auto'
                           }}
                         >
@@ -2002,22 +2340,22 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
 
           {activeTab === 'diff' && (
             <div>
-              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', marginBottom: '16px' }}>
-                <span style={{ fontSize: '0.85rem', fontWeight: 600 }}>Comparar:</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', marginBottom: '16px' }}>
+                <span style={{ fontSize: '0.85rem', fontWeight: 600, color: 'var(--text-main)' }}>Comparar:</span>
                 <select
                   value={diffVA}
                   onChange={e => setDiffVA(parseInt(e.target.value, 10))}
-                  style={{ padding: '6px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
+                  style={{ padding: '6px', borderRadius: '4px', border: '1px solid var(--border-strong)', fontSize: '0.85rem' }}
                 >
                   {versions.map(v => (
                     <option key={v.id} value={v.version_number}>Versión {v.version_number}</option>
                   ))}
                 </select>
-                <span style={{ fontSize: '0.85rem' }}>con</span>
+                <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>con</span>
                 <select
                   value={diffVB}
                   onChange={e => setDiffVB(parseInt(e.target.value, 10))}
-                  style={{ padding: '6px', borderRadius: '4px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
+                  style={{ padding: '6px', borderRadius: '4px', border: '1px solid var(--border-strong)', fontSize: '0.85rem' }}
                 >
                   {versions.map(v => (
                     <option key={v.id} value={v.version_number}>Versión {v.version_number}</option>
@@ -2025,7 +2363,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
                 </select>
                 <button
                   onClick={handleRunDiff}
-                  style={{ padding: '6px 14px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
+                  style={{ padding: '6px 14px', backgroundColor: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '4px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer' }}
                 >
                   Comparar
                 </button>
@@ -2033,23 +2371,23 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
 
               {diffResult && (
                 <div>
-                  <div style={{ backgroundColor: '#f8fafc', padding: '12px', borderRadius: '6px', border: '1px solid #e2e8f0', marginBottom: '16px', fontSize: '0.8rem' }}>
+                  <div style={{ backgroundColor: 'var(--bg-surface-alt)', padding: '12px', borderRadius: '6px', border: '1px solid var(--border)', marginBottom: '16px', fontSize: '0.8rem', color: 'var(--text-main)' }}>
                     <strong>Metadatos:</strong>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '6px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '6px', color: 'var(--text-secondary)' }}>
                       <div>Versión {diffResult.metadataDiff.versionA.number}: {(diffResult.metadataDiff.versionA.sizeBytes / 1024).toFixed(1)} KB ({diffResult.metadataDiff.versionA.author})</div>
                       <div>Versión {diffResult.metadataDiff.versionB.number}: {(diffResult.metadataDiff.versionB.sizeBytes / 1024).toFixed(1)} KB ({diffResult.metadataDiff.versionB.author})</div>
                     </div>
                   </div>
 
                   {diffResult.isText && diffResult.contentDiff ? (
-                    <div style={{ fontFamily: 'monospace', fontSize: '0.8rem', backgroundColor: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '12px', maxHeight: '350px', overflowY: 'auto' }}>
+                    <div style={{ fontFamily: 'monospace', fontSize: '0.8rem', backgroundColor: 'var(--bg-surface-alt)', border: '1px solid var(--border)', borderRadius: '6px', padding: '12px', maxHeight: '350px', overflowY: 'auto' }}>
                       {diffResult.contentDiff.map((line: any, idx: number) => (
                         <div
                           key={idx}
                           style={{
                             padding: '2px 6px',
-                            backgroundColor: line.type === 'added' ? '#dcfce7' : line.type === 'removed' ? '#fee2e2' : 'transparent',
-                            color: line.type === 'added' ? '#166534' : line.type === 'removed' ? '#991b1b' : '#334155'
+                            backgroundColor: line.type === 'added' ? 'var(--diff-add-bg)' : line.type === 'removed' ? 'var(--diff-del-bg)' : 'transparent',
+                            color: line.type === 'added' ? 'var(--diff-add-text)' : line.type === 'removed' ? 'var(--diff-del-text)' : 'var(--text-secondary)'
                           }}
                         >
                           {line.type === 'added' ? '+ ' : line.type === 'removed' ? '- ' : '  '}
@@ -2058,7 +2396,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
                       ))}
                     </div>
                   ) : (
-                    <p style={{ fontSize: '0.85rem', color: '#64748b' }}>
+                    <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
                       Para archivos binarios no textuales se comparan metadatos y sumas de verificación SHA-256 (RF-13).
                     </p>
                   )}
@@ -2071,22 +2409,22 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
             <div>
               <div style={{ maxHeight: '300px', overflowY: 'auto', marginBottom: '16px' }}>
                 {comments.length === 0 ? (
-                  <p style={{ fontSize: '0.85rem', color: '#94a3b8', textAlign: 'center', padding: '20px 0' }}>No hay comentarios en este archivo.</p>
+                  <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center', padding: '20px 0' }}>No hay comentarios en este archivo.</p>
                 ) : (
                   comments.map(c => (
-                    <div key={c.id} style={{ padding: '10px', backgroundColor: '#f8fafc', borderRadius: '6px', marginBottom: '8px', border: '1px solid #e2e8f0' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: '#64748b', marginBottom: '4px' }}>
-                        <strong>{c.author_name}</strong>
+                    <div key={c.id} style={{ padding: '10px', backgroundColor: 'var(--bg-surface-alt)', borderRadius: '6px', marginBottom: '8px', border: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>
+                        <strong style={{ color: 'var(--text-main)' }}>{c.author_name}</strong>
                         <span>{new Date(c.created_at).toLocaleString('es-ES')}</span>
                       </div>
-                      <p style={{ fontSize: '0.85rem', color: '#1e293b' }}>{c.text}</p>
-                      <small style={{ color: '#64748b' }}>{c.version_number ? `Versión ${c.version_number}` : 'Comentario general del documento'}</small>
+                      <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{c.text}</p>
+                      <small style={{ color: 'var(--text-muted)' }}>{c.version_number ? `Versión ${c.version_number}` : 'Comentario general del documento'}</small>
                     </div>
                   ))
                 )}
               </div>
 
-              {currentUser && (
+              {canComment ? (
                 <form onSubmit={handleAddComment} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px' }}>
                   <input
                     type="text"
@@ -2094,7 +2432,7 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
                     onChange={e => setCommentText(e.target.value)}
                     list={`mention-directory-${fileId}`}
                     placeholder="Escribe un comentario (usa @usuario para mencionar)..."
-                    style={{ flex: 1, padding: '8px 12px', borderRadius: '6px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
+                    style={{ flex: 1, padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)', fontSize: '0.85rem' }}
                   />
                   <datalist id={`mention-directory-${fileId}`}>
                     {mentionDirectory.map(user => <option key={user.id} value={`@${user.username}`} />)}
@@ -2103,60 +2441,64 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
                     value={commentVersionId}
                     onChange={e => setCommentVersionId(e.target.value)}
                     aria-label="Vincular comentario a una versión"
-                    style={{ gridColumn: '1 / -1', padding: '8px', borderRadius: '6px', border: '1px solid #cbd5e1' }}
+                    style={{ gridColumn: '1 / -1', padding: '8px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
                   >
                     <option value="">Comentario general del documento</option>
                     {versions.map(version => <option key={version.id} value={version.id}>Vincular a la versión {version.version_number}</option>)}
                   </select>
                   <button
                     type="submit"
-                    style={{ gridColumn: '1 / -1', justifySelf: 'end', padding: '8px 16px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer' }}
+                    style={{ gridColumn: '1 / -1', justifySelf: 'end', padding: '8px 16px', backgroundColor: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer' }}
                   >
                     Enviar
                   </button>
                 </form>
+              ) : (
+                <p style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>
+                  Tu perfil es de consulta; solo administradores, editores y revisores pueden publicar comentarios.
+                </p>
               )}
             </div>
           )}
 
           {activeTab === 'review' && (
             <div>
-              <p style={{ color: '#475569', fontSize: '0.85rem', marginBottom: '16px' }}>
+              <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '16px' }}>
                 La revisión es opcional: un documento pendiente o con observaciones sigue disponible para consulta y edición según tus permisos.
               </p>
-              {currentUser && file.can_write && ['admin', 'editor'].includes(currentUser.role) && (
-                <form onSubmit={handleRequestReview} style={{ display: 'grid', gap: '8px', padding: '14px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '18px' }}>
-                  <strong style={{ fontSize: '0.9rem' }}>Solicitar una revisión</strong>
-                  <select value={reviewerId} onChange={e => setReviewerId(e.target.value)} required style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }}>
+              {canWrite && (
+                <form onSubmit={handleRequestReview} style={{ display: 'grid', gap: '8px', padding: '14px', background: 'var(--bg-surface-alt)', border: '1px solid var(--border)', borderRadius: '8px', marginBottom: '18px' }}>
+                  <strong style={{ fontSize: '0.9rem', color: 'var(--text-main)' }}>Solicitar una revisión</strong>
+                  <select value={reviewerId} onChange={e => setReviewerId(e.target.value)} required style={{ padding: '8px', border: '1px solid var(--border-strong)', borderRadius: '6px' }}>
                     <option value="">Selecciona un revisor</option>
                     {reviewers.map(reviewer => <option key={reviewer.id} value={reviewer.id}>{reviewer.full_name} (@{reviewer.username})</option>)}
                   </select>
-                  <textarea value={reviewRequestNotes} onChange={e => setReviewRequestNotes(e.target.value)} placeholder="Instrucciones u observaciones para quien revisa (opcional)" rows={2} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px', resize: 'vertical' }} />
-                  <button type="submit" disabled={!reviewers.length} style={{ justifySelf: 'start', padding: '8px 12px', background: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: reviewers.length ? 'pointer' : 'not-allowed' }}>
+                  <textarea value={reviewRequestNotes} onChange={e => setReviewRequestNotes(e.target.value)} placeholder="Instrucciones u observaciones para quien revisa (opcional)" rows={2} style={{ padding: '8px', border: '1px solid var(--border-strong)', borderRadius: '6px', resize: 'vertical' }} />
+                  <button type="submit" disabled={!reviewers.length} style={{ justifySelf: 'start', padding: '8px 12px', background: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: reviewers.length ? 'pointer' : 'not-allowed' }}>
                     Enviar solicitud
                   </button>
                 </form>
               )}
               {reviews.length === 0 ? (
-                <p style={{ padding: '20px', textAlign: 'center', color: '#64748b' }}>Todavía no hay solicitudes de revisión para este documento.</p>
+                <p style={{ padding: '20px', textAlign: 'center', color: 'var(--text-muted)' }}>Todavía no hay solicitudes de revisión para este documento.</p>
               ) : reviews.map(review => {
                 const canDecide = review.status === 'pending' &&
                   (currentUser?.role === 'admin' || (currentUser?.role === 'reviewer' && Number(review.reviewer_id) === Number(currentUser.id)));
                 return (
-                  <div key={review.id} style={{ padding: '14px', marginBottom: '10px', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                  <div key={review.id} style={{ padding: '14px', marginBottom: '10px', border: '1px solid var(--border)', borderRadius: '8px', backgroundColor: 'var(--bg-surface-alt)' }}>
                     <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '8px' }}>
-                      <strong>Versión {review.version_number} · Revisor: {review.reviewer_name}</strong>
-                      <span style={{ color: review.status === 'pending' ? '#b45309' : '#166534', fontSize: '0.8rem', fontWeight: 600 }}>
+                      <strong style={{ color: 'var(--text-main)' }}>Versión {review.version_number} · Revisor: {review.reviewer_name}</strong>
+                      <span style={{ color: review.status === 'pending' ? 'var(--warning-text)' : 'var(--success-text)', fontSize: '0.8rem', fontWeight: 600 }}>
                         {review.status === 'pending' ? 'Pendiente' : review.status === 'reviewed' ? 'Revisado' : 'Con observaciones'}
                       </span>
                     </div>
-                    <p style={{ color: '#64748b', fontSize: '0.8rem', margin: '6px 0' }}>
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem', margin: '6px 0' }}>
                       Solicitó {review.requester_name} · {new Date(review.requested_at).toLocaleString('es-ES')}
                     </p>
-                    {review.observations && <p style={{ fontSize: '0.85rem', whiteSpace: 'pre-wrap' }}>{review.observations}</p>}
+                    {review.observations && <p style={{ fontSize: '0.85rem', whiteSpace: 'pre-wrap', color: 'var(--text-secondary)' }}>{review.observations}</p>}
                     {canDecide && (
                       <div style={{ display: 'grid', gap: '8px', marginTop: '10px' }}>
-                        <textarea value={reviewNotes[review.id] || ''} onChange={e => setReviewNotes(current => ({ ...current, [review.id]: e.target.value }))} placeholder="Observaciones para quien solicitó la revisión" rows={2} style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+                        <textarea value={reviewNotes[review.id] || ''} onChange={e => setReviewNotes(current => ({ ...current, [review.id]: e.target.value }))} placeholder="Observaciones para quien solicitó la revisión" rows={2} style={{ padding: '8px', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
                         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                           <button onClick={() => handleSubmitReview(review.id, 'reviewed')} style={{ padding: '7px 10px', background: '#15803d', color: '#fff', border: 'none', borderRadius: '5px', cursor: 'pointer' }}>Marcar como revisado</button>
                           <button onClick={() => handleSubmitReview(review.id, 'changes_requested')} style={{ padding: '7px 10px', background: '#b45309', color: '#fff', border: 'none', borderRadius: '5px', cursor: 'pointer' }}>Enviar observaciones</button>
@@ -2171,48 +2513,48 @@ function FileDetailModal({ fileId, currentUser, onClose, showToast }: { fileId: 
 
           {activeTab === 'tags' && (
             <div>
-              <h3 style={{ margin: '0 0 8px', fontSize: '0.95rem' }}>Etiquetas de este documento</h3>
+              <h3 style={{ margin: '0 0 8px', fontSize: '0.95rem', color: 'var(--text-main)' }}>Etiquetas de este documento</h3>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '16px' }}>
                 {(file.tags || []).map((tag: any) => (
                   <span key={tag.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '5px 9px', borderRadius: '16px', background: tag.color, color: '#fff', fontSize: '0.8rem' }}>
                     {tag.name}
-                    {file.can_write && <button aria-label={`Quitar etiqueta ${tag.name}`} onClick={() => handleRemoveTag(tag.id)} style={{ border: 0, background: 'transparent', color: '#fff', cursor: 'pointer', padding: 0, fontWeight: 700 }}>×</button>}
+                    {canWrite && <button aria-label={`Quitar etiqueta ${tag.name}`} onClick={() => handleRemoveTag(tag.id)} style={{ border: 0, background: 'transparent', color: '#fff', cursor: 'pointer', padding: 0, fontWeight: 700 }}>×</button>}
                   </span>
                 ))}
-                {!file.tags?.length && <span style={{ color: '#64748b', fontSize: '0.85rem' }}>Este documento todavía no tiene etiquetas.</span>}
+                {!file.tags?.length && <span style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>Este documento todavía no tiene etiquetas.</span>}
               </div>
-              {file.can_write && (
+              {canWrite && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '22px' }}>
-                  <select value={selectedTagId} onChange={e => setSelectedTagId(e.target.value)} style={{ minWidth: '220px', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }}>
+                  <select value={selectedTagId} onChange={e => setSelectedTagId(e.target.value)} style={{ minWidth: '220px', padding: '8px', border: '1px solid var(--border-strong)', borderRadius: '6px' }}>
                     <option value="">Elige una etiqueta existente</option>
                     {tagCatalog.filter(tag => !(file.tags || []).some((applied: any) => applied.id === tag.id)).map(tag => <option key={tag.id} value={tag.id}>{tag.name}</option>)}
                   </select>
-                  <button onClick={handleAssignTag} disabled={!selectedTagId} style={{ padding: '8px 12px', border: 0, borderRadius: '6px', color: '#fff', background: '#2563eb', cursor: 'pointer' }}>Agregar etiqueta</button>
+                  <button onClick={handleAssignTag} disabled={!selectedTagId} style={{ padding: '8px 12px', border: 0, borderRadius: '6px', color: '#fff', background: 'var(--primary)', cursor: 'pointer' }}>Agregar etiqueta</button>
                 </div>
               )}
               {currentUser && ['admin', 'editor'].includes(currentUser.role) && (
-                <section style={{ borderTop: '1px solid #e2e8f0', paddingTop: '16px' }}>
-                  <h3 style={{ fontSize: '0.95rem' }}>Administrar catálogo</h3>
+                <section style={{ borderTop: '1px solid var(--border)', paddingTop: '16px' }}>
+                  <h3 style={{ fontSize: '0.95rem', color: 'var(--text-main)' }}>Administrar catálogo</h3>
                   <form onSubmit={handleCreateTag} style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', margin: '10px 0 16px' }}>
-                    <input value={newTagName} onChange={e => setNewTagName(e.target.value)} maxLength={50} placeholder="Nombre de etiqueta" aria-label="Nombre de etiqueta" required style={{ flex: 1, minWidth: '160px', padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }} />
+                    <input value={newTagName} onChange={e => setNewTagName(e.target.value)} maxLength={50} placeholder="Nombre de etiqueta" aria-label="Nombre de etiqueta" required style={{ flex: 1, minWidth: '160px', padding: '8px', border: '1px solid var(--border-strong)', borderRadius: '6px' }} />
                     <input type="color" value={newTagColor} onChange={e => setNewTagColor(e.target.value)} aria-label="Color de etiqueta" />
-                    <button type="submit" style={{ padding: '8px 12px', border: 0, borderRadius: '6px', color: '#fff', background: '#2563eb', cursor: 'pointer' }}>Crear</button>
+                    <button type="submit" style={{ padding: '8px 12px', border: 0, borderRadius: '6px', color: '#fff', background: 'var(--primary)', cursor: 'pointer' }}>Crear</button>
                   </form>
                   {tagCatalog.map(tag => (
-                    <div key={tag.id} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 0', borderTop: '1px solid #f1f5f9' }}>
+                    <div key={tag.id} style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', padding: '8px 0', borderTop: '1px solid var(--border)' }}>
                       {editingTagId === tag.id ? (
                         <>
-                          <input value={editingTagName} onChange={e => setEditingTagName(e.target.value)} aria-label="Renombrar etiqueta" style={{ flex: 1, padding: '6px', border: '1px solid #cbd5e1', borderRadius: '5px' }} />
+                          <input value={editingTagName} onChange={e => setEditingTagName(e.target.value)} aria-label="Renombrar etiqueta" style={{ flex: 1, padding: '6px', border: '1px solid var(--border-strong)', borderRadius: '5px' }} />
                           <input type="color" value={editingTagColor} onChange={e => setEditingTagColor(e.target.value)} aria-label="Nuevo color" />
-                          <button onClick={() => handleUpdateTag(tag.id)} style={{ border: 0, background: 'none', color: '#2563eb', cursor: 'pointer' }}>Guardar</button>
-                          <button onClick={() => setEditingTagId(null)} style={{ border: 0, background: 'none', color: '#64748b', cursor: 'pointer' }}>Cancelar</button>
+                          <button onClick={() => handleUpdateTag(tag.id)} style={{ border: 0, background: 'none', color: 'var(--primary-text)', cursor: 'pointer' }}>Guardar</button>
+                          <button onClick={() => setEditingTagId(null)} style={{ border: 0, background: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>Cancelar</button>
                         </>
                       ) : (
                         <>
                           <span style={{ width: '18px', height: '18px', borderRadius: '50%', background: tag.color }} />
-                          <span style={{ flex: 1 }}>{tag.name}</span>
-                          <button onClick={() => { setEditingTagId(tag.id); setEditingTagName(tag.name); setEditingTagColor(tag.color); }} style={{ border: 0, background: 'none', color: '#2563eb', cursor: 'pointer' }}>Renombrar</button>
-                          <button onClick={() => handleDeleteTag(tag.id, tag.name)} style={{ border: 0, background: 'none', color: '#b91c1c', cursor: 'pointer' }}>Eliminar</button>
+                          <span style={{ flex: 1, color: 'var(--text-main)' }}>{tag.name}</span>
+                          <button onClick={() => { setEditingTagId(tag.id); setEditingTagName(tag.name); setEditingTagColor(tag.color); }} style={{ border: 0, background: 'none', color: 'var(--primary-text)', cursor: 'pointer' }}>Renombrar</button>
+                          <button onClick={() => handleDeleteTag(tag.id, tag.name)} style={{ border: 0, background: 'none', color: 'var(--danger-text)', cursor: 'pointer' }}>Eliminar</button>
                         </>
                       )}
                     </div>
@@ -2234,6 +2576,7 @@ function FolderAccessModal({ folderId, onClose, showToast }: { folderId: number;
   const [principalType, setPrincipalType] = useState<'user' | 'role'>('user');
   const [principal, setPrincipal] = useState('');
   const [accessLevel, setAccessLevel] = useState('read');
+  const [canDownloadHistory, setCanDownloadHistory] = useState(true);
   const [loading, setLoading] = useState(true);
 
   const loadData = async () => {
@@ -2264,7 +2607,8 @@ function FolderAccessModal({ folderId, onClose, showToast }: { folderId: number;
         folder_id: folderId,
         user_id: principalType === 'user' ? Number(principal) : null,
         role: principalType === 'role' ? principal : null,
-        access_level: accessLevel
+        access_level: accessLevel,
+        can_download_history: canDownloadHistory
       });
       setPrincipal('');
       await loadData();
@@ -2274,9 +2618,9 @@ function FolderAccessModal({ folderId, onClose, showToast }: { folderId: number;
     }
   };
 
-  const changeLevel = async (permissionId: number, level: string) => {
+  const changeLevel = async (permissionId: number, level: string, downloadHist: boolean) => {
     try {
-      await api.permissions.update(permissionId, level);
+      await api.permissions.update(permissionId, level, downloadHist);
       await loadData();
       showToast('El nivel de acceso se actualizó.');
     } catch (error: any) {
@@ -2299,58 +2643,71 @@ function FolderAccessModal({ folderId, onClose, showToast }: { folderId: number;
   const roleNames: Record<string, string> = { admin: 'Administradores', editor: 'Editores', reviewer: 'Revisores', reader: 'Lectores' };
 
   return (
-    <div role="dialog" aria-modal="true" aria-labelledby="folder-access-title" style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'rgba(15,23,42,0.6)', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '16px' }}>
-      <section style={{ width: '100%', maxWidth: '720px', maxHeight: '90vh', overflowY: 'auto', background: '#fff', borderRadius: '12px', boxShadow: '0 20px 50px rgba(0,0,0,0.2)' }}>
-        <header style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', padding: '18px 22px', borderBottom: '1px solid #e2e8f0' }}>
+    <div role="dialog" aria-modal="true" aria-labelledby="folder-access-title" style={{ position: 'fixed', inset: 0, zIndex: 1200, background: 'var(--bg-overlay)', display: 'flex', justifyContent: 'center', alignItems: 'center', padding: '16px' }}>
+      <section style={{ width: '100%', maxWidth: '720px', maxHeight: '90vh', overflowY: 'auto', background: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', boxShadow: 'var(--shadow-lg)' }}>
+        <header style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', padding: '18px 22px', borderBottom: '1px solid var(--border)' }}>
           <div>
-            <h2 id="folder-access-title" style={{ margin: 0, fontSize: '1.1rem' }}>Acceso a {folder?.name || 'carpeta'}</h2>
-            <p style={{ margin: '6px 0 0', color: '#64748b', fontSize: '0.85rem' }}>Elige quién puede ver, editar o administrar esta carpeta.</p>
+            <h2 id="folder-access-title" style={{ margin: 0, fontSize: '1.1rem', color: 'var(--text-main)' }}>Acceso a {folder?.name || 'carpeta'}</h2>
+            <p style={{ margin: '6px 0 0', color: 'var(--text-muted)', fontSize: '0.85rem' }}>Elige quién puede ver, editar o administrar esta carpeta.</p>
           </div>
-          <button onClick={onClose} aria-label="Cerrar" style={{ border: 0, background: 'none', cursor: 'pointer' }}><X size={20} /></button>
+          <button onClick={onClose} aria-label="Cerrar" style={{ border: 0, background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
         </header>
         <div style={{ padding: '18px 22px' }}>
-          {loading ? <p role="status">Cargando accesos...</p> : (
+          {loading ? <p role="status" style={{ color: 'var(--text-muted)' }}>Cargando accesos...</p> : (
             <>
-              <form onSubmit={handleAdd} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', padding: '12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', marginBottom: '18px' }}>
-                <select value={principalType} onChange={event => { setPrincipalType(event.target.value as 'user' | 'role'); setPrincipal(''); }} aria-label="Tipo de destinatario" style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }}>
-                  <option value="user">Una persona</option>
-                  <option value="role">Un grupo por rol</option>
-                </select>
-                <select value={principal} onChange={event => setPrincipal(event.target.value)} aria-label={principalType === 'user' ? 'Selecciona una persona' : 'Selecciona un grupo'} required style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }}>
-                  <option value="">{principalType === 'user' ? 'Selecciona una persona' : 'Selecciona un grupo'}</option>
-                  {principalType === 'user'
-                    ? users.map(user => <option key={user.id} value={user.id}>{user.full_name} (@{user.username})</option>)
-                    : Object.entries(roleNames).map(([role, label]) => <option key={role} value={role}>{label}</option>)}
-                </select>
-                <select value={accessLevel} onChange={event => setAccessLevel(event.target.value)} aria-label="Nivel de acceso" style={{ padding: '8px', border: '1px solid #cbd5e1', borderRadius: '6px' }}>
-                  {Object.entries(levelNames).map(([level, label]) => <option key={level} value={level}>{label}</option>)}
-                </select>
-                <button type="submit" style={{ padding: '8px 12px', border: 0, borderRadius: '6px', color: '#fff', background: '#2563eb', fontWeight: 600, cursor: 'pointer' }}>Agregar acceso</button>
+              <form onSubmit={handleAdd} style={{ display: 'grid', gap: '10px', padding: '12px', background: 'var(--bg-surface-alt)', border: '1px solid var(--border)', borderRadius: '8px', marginBottom: '18px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
+                  <select value={principalType} onChange={event => { setPrincipalType(event.target.value as 'user' | 'role'); setPrincipal(''); }} aria-label="Tipo de destinatario" style={{ padding: '8px', border: '1px solid var(--border-strong)', borderRadius: '6px' }}>
+                    <option value="user">Una persona</option>
+                    <option value="role">Un grupo por rol</option>
+                  </select>
+                  <select value={principal} onChange={event => setPrincipal(event.target.value)} aria-label={principalType === 'user' ? 'Selecciona una persona' : 'Selecciona un grupo'} required style={{ padding: '8px', border: '1px solid var(--border-strong)', borderRadius: '6px' }}>
+                    <option value="">{principalType === 'user' ? 'Selecciona una persona' : 'Selecciona un grupo'}</option>
+                    {principalType === 'user'
+                      ? users.map(user => <option key={user.id} value={user.id}>{user.full_name} (@{user.username})</option>)
+                      : Object.entries(roleNames).map(([role, label]) => <option key={role} value={role}>{label}</option>)}
+                  </select>
+                  <select value={accessLevel} onChange={event => setAccessLevel(event.target.value)} aria-label="Nivel de acceso" style={{ padding: '8px', border: '1px solid var(--border-strong)', borderRadius: '6px' }}>
+                    {Object.entries(levelNames).map(([level, label]) => <option key={level} value={level}>{label}</option>)}
+                  </select>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.8rem', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+                    <input type="checkbox" checked={canDownloadHistory} onChange={e => setCanDownloadHistory(e.target.checked)} />
+                    Permitir descargar versiones anteriores
+                  </label>
+                  <button type="submit" style={{ padding: '8px 12px', border: 0, borderRadius: '6px', color: '#fff', background: 'var(--primary)', fontWeight: 600, cursor: 'pointer' }}>Agregar acceso</button>
+                </div>
               </form>
 
-              <h3 style={{ fontSize: '0.95rem', marginBottom: '8px' }}>Accesos de esta carpeta y heredados</h3>
-              {!permissions.length ? <p style={{ color: '#64748b', fontSize: '0.85rem' }}>No hay accesos asignados en esta carpeta ni en sus carpetas superiores.</p> : (
+              <h3 style={{ fontSize: '0.95rem', marginBottom: '8px', color: 'var(--text-main)' }}>Accesos de esta carpeta y heredados</h3>
+              {!permissions.length ? <p style={{ color: 'var(--text-muted)', fontSize: '0.85rem' }}>No hay accesos asignados en esta carpeta ni en sus carpetas superiores.</p> : (
                 <div style={{ display: 'grid', gap: '8px' }}>
-                  {permissions.map(permission => (
-                    <div key={permission.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', alignItems: 'center', padding: '10px', border: '1px solid #e2e8f0', borderRadius: '7px' }}>
-                      <div>
-                        <strong style={{ fontSize: '0.85rem' }}>{permission.user_id ? `${permission.user_name} (@${permission.username})` : roleNames[permission.role] || permission.role}</strong>
-                        <div style={{ color: '#64748b', fontSize: '0.75rem', marginTop: '3px' }}>
-                          {permission.inherited ? `Heredado de “${permission.source_folder_name}”` : 'Asignado a esta carpeta'}
+                  {permissions.map(permission => {
+                    const dlHist = permission.can_download_history === undefined || Number(permission.can_download_history) !== 0;
+                    return (
+                      <div key={permission.id} style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', alignItems: 'center', padding: '10px', border: '1px solid var(--border)', borderRadius: '7px' }}>
+                        <div>
+                          <strong style={{ fontSize: '0.85rem', color: 'var(--text-main)' }}>{permission.user_id ? `${permission.user_name} (@${permission.username})` : roleNames[permission.role] || permission.role}</strong>
+                          <div style={{ color: 'var(--text-muted)', fontSize: '0.75rem', marginTop: '3px' }}>
+                            {permission.inherited ? `Heredado de “${permission.source_folder_name}”` : 'Asignado a esta carpeta'}
+                            {' · '}
+                            {dlHist ? 'Descarga historial' : 'Solo consulta historial'}
+                          </div>
                         </div>
+                        {permission.inherited ? (
+                          <span style={{ color: 'var(--text-secondary)', fontSize: '0.8rem' }}>{levelNames[permission.access_level]}</span>
+                        ) : (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                            <select value={permission.access_level} aria-label={`Acceso de ${permission.user_name || roleNames[permission.role]}`} onChange={event => changeLevel(permission.id, event.target.value, dlHist)} style={{ padding: '6px', border: '1px solid var(--border-strong)', borderRadius: '5px' }}>
+                              {Object.entries(levelNames).map(([level, label]) => <option key={level} value={level}>{label}</option>)}
+                            </select>
+                            <button onClick={() => removeGrant(permission.id)} aria-label="Quitar acceso" title="Quitar acceso" style={{ border: 0, background: 'none', color: 'var(--danger-text)', cursor: 'pointer' }}><Trash2 size={16} /></button>
+                          </div>
+                        )}
                       </div>
-                      {permission.inherited ? (
-                        <span style={{ color: '#475569', fontSize: '0.8rem' }}>{levelNames[permission.access_level]}</span>
-                      ) : (
-                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                          <select value={permission.access_level} aria-label={`Acceso de ${permission.user_name || roleNames[permission.role]}`} onChange={event => changeLevel(permission.id, event.target.value)} style={{ padding: '6px', border: '1px solid #cbd5e1', borderRadius: '5px' }}>
-                            {Object.entries(levelNames).map(([level, label]) => <option key={level} value={level}>{label}</option>)}
-                          </select>
-                          <button onClick={() => removeGrant(permission.id)} aria-label="Quitar acceso" title="Quitar acceso" style={{ border: 0, background: 'none', color: '#b91c1c', cursor: 'pointer' }}><Trash2 size={16} /></button>
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </>
@@ -2390,25 +2747,25 @@ function PreviewModal({ file, onClose }: { file: { id: number; name: string; mim
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="preview-dialog-title" style={{
-      position: 'fixed', inset: 0, backgroundColor: 'rgba(15,23,42,0.7)',
+      position: 'fixed', inset: 0, backgroundColor: 'var(--bg-overlay)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: '20px'
     }}>
-      <div style={{ backgroundColor: '#ffffff', borderRadius: '12px', width: '100%', maxWidth: '900px', height: '80vh', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
-        <div style={{ padding: '14px 20px', borderBottom: '1px solid #e2e8f0', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <h3 id="preview-dialog-title" style={{ fontSize: '1rem', fontWeight: 600 }}>Vista previa: {file.name}</h3>
-          <button onClick={onClose} aria-label="Cerrar modal" style={{ border: 'none', background: 'none', cursor: 'pointer' }}><X size={20} /></button>
+      <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '900px', height: '80vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: 'var(--shadow-lg)' }}>
+        <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <h3 id="preview-dialog-title" style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-main)' }}>Vista previa: {file.name}</h3>
+          <button onClick={onClose} aria-label="Cerrar modal" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
         </div>
-        <div style={{ flex: 1, backgroundColor: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'auto' }}>
+        <div style={{ flex: 1, backgroundColor: 'var(--bg-surface-alt)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'auto' }}>
           {previewError ? (
-            <p role="alert" style={{ color: '#b91c1c', padding: '24px', textAlign: 'center' }}>{previewError}</p>
+            <p role="alert" style={{ color: 'var(--danger-text)', padding: '24px', textAlign: 'center' }}>{previewError}</p>
           ) : !previewSource ? (
-            <p role="status" style={{ color: '#475569' }}>Cargando vista previa...</p>
+            <p role="status" style={{ color: 'var(--text-secondary)' }}>Cargando vista previa...</p>
           ) : isImage ? (
             <img src={previewSource} alt={file.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
           ) : isPdf ? (
             <iframe src={previewSource} title={file.name} style={{ width: '100%', height: '100%', border: 'none' }} />
           ) : (
-            <p role="alert" style={{ color: '#475569', padding: '24px' }}>La vista previa solo está disponible para PDF e imágenes.</p>
+            <p role="alert" style={{ color: 'var(--text-secondary)', padding: '24px' }}>La vista previa solo está disponible para PDF e imágenes.</p>
           )}
         </div>
       </div>
@@ -2452,10 +2809,10 @@ function TrashView({ onRestored, showToast }: { onRestored: () => void; showToas
 
   return (
     <div>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
         <div>
-          <h2 style={{ fontSize: '1.25rem', fontWeight: 700 }}>Papelera de Reciclaje (RF-10)</h2>
-          <p style={{ fontSize: '0.85rem', color: '#64748b' }}>
+          <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)' }}>Papelera de Reciclaje (RF-10)</h2>
+          <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
             Los archivos eliminados se conservan durante el periodo de retención con todo su historial.
           </p>
         </div>
@@ -2470,31 +2827,33 @@ function TrashView({ onRestored, showToast }: { onRestored: () => void; showToas
       </div>
 
       {trashItems.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '60px', backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
-          <Trash2 size={40} style={{ color: '#cbd5e1', margin: '0 auto 8px' }} />
-          <p style={{ color: '#64748b' }}>La papelera está vacía.</p>
+        <div style={{ textAlign: 'center', padding: '60px', backgroundColor: 'var(--bg-surface)', borderRadius: '8px', border: '1px solid var(--border)' }}>
+          <Trash2 size={40} style={{ color: 'var(--text-muted)', margin: '0 auto 8px', opacity: 0.5 }} />
+          <p style={{ color: 'var(--text-muted)' }}>La papelera está vacía.</p>
         </div>
       ) : (
-        <div style={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+        <div style={{ backgroundColor: 'var(--bg-surface)', borderRadius: '8px', border: '1px solid var(--border)', overflowX: 'auto' }}>
           <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
-            <thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+            <thead style={{ backgroundColor: 'var(--bg-surface-alt)', borderBottom: '1px solid var(--border)' }}>
               <tr>
-                <th style={{ padding: '12px 16px' }}>Nombre</th>
-                <th style={{ padding: '12px 16px' }}>Fecha eliminación</th>
-                <th style={{ padding: '12px 16px' }}>Versiones conservadas</th>
-                <th style={{ padding: '12px 16px', textAlign: 'right' }}>Acción</th>
+                <th style={{ padding: '12px 16px', color: 'var(--text-secondary)' }}>Nombre</th>
+                <th style={{ padding: '12px 16px', color: 'var(--text-secondary)' }}>Fecha eliminación</th>
+                <th style={{ padding: '12px 16px', color: 'var(--text-secondary)' }}>Versiones conservadas</th>
+                <th style={{ padding: '12px 16px', color: 'var(--text-secondary)', textAlign: 'right' }}>Acción</th>
               </tr>
             </thead>
             <tbody>
               {trashItems.map(item => (
-                <tr key={item.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: '12px 16px', fontWeight: 600 }}>{item.name}</td>
-                  <td style={{ padding: '12px 16px', color: '#64748b' }}>{new Date(item.deleted_at).toLocaleString('es-ES')}</td>
-                  <td style={{ padding: '12px 16px', color: '#64748b' }}>{item.total_versions} versiones</td>
+                <tr key={`${item.item_type || 'file'}-${item.id}`} style={{ borderBottom: '1px solid var(--border)' }}>
+                  <td style={{ padding: '12px 16px', fontWeight: 600, color: 'var(--text-main)' }}>{item.name}</td>
+                  <td style={{ padding: '12px 16px', color: 'var(--text-muted)' }}>{new Date(item.deleted_at).toLocaleString('es-ES')}</td>
+                  <td style={{ padding: '12px 16px', color: 'var(--text-muted)' }}>
+                    {item.item_type === 'folder' ? 'Carpeta' : `${item.total_versions} versiones`}
+                  </td>
                   <td style={{ padding: '12px 16px', textAlign: 'right' }}>
                     <button
                       onClick={() => handleRestore(item.id)}
-                      style={{ padding: '4px 10px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 600 }}
+                      style={{ padding: '4px 10px', backgroundColor: 'var(--primary)', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontWeight: 600 }}
                     >
                       Restaurar
                     </button>
@@ -2503,217 +2862,6 @@ function TrashView({ onRestored, showToast }: { onRestored: () => void; showToas
               ))}
             </tbody>
           </table>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function AdminView({ tab, setTab, showToast }: { tab: string; setTab: (t: any) => void; showToast: (msg: string, t?: any) => void }) {
-  const [users, setUsers] = useState<any[]>([]);
-  const [auditLogs, setAuditLogs] = useState<any[]>([]);
-  const [backups, setBackups] = useState<any[]>([]);
-
-  useEffect(() => {
-    if (tab === 'users') loadUsers();
-    if (tab === 'audit') loadAudit();
-    if (tab === 'backups') loadBackups();
-  }, [tab]);
-
-  const loadUsers = async () => {
-    try {
-      const data = await api.users.list();
-      setUsers(data.users || []);
-    } catch {}
-  };
-
-  const loadAudit = async () => {
-    try {
-      const data = await api.audit.list({ limit: 100 });
-      setAuditLogs(data.logs || []);
-    } catch {}
-  };
-
-  const loadBackups = async () => {
-    try {
-      const data = await api.backups.list();
-      setBackups(data.backups || []);
-    } catch {}
-  };
-
-  const handleCreateBackup = async () => {
-    try {
-      showToast('Generando respaldo sincronizado de base de datos y archivos...');
-      await api.backups.create();
-      showToast('Respaldo generado con éxito.');
-      loadBackups();
-    } catch (err: any) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  const handleRestoreBackup = async (id: number) => {
-    if (!window.confirm('¿Restaurar el sistema a este punto de respaldo? Esta acción restablecerá el estado exacto de la base de datos y los archivos.')) return;
-    try {
-      showToast('Restaurando sistema...');
-      await api.backups.restore(id);
-      showToast('Sistema restaurado con éxito.');
-      window.location.reload();
-    } catch (err: any) {
-      showToast(err.message, 'error');
-    }
-  };
-
-  return (
-    <div>
-      <h2 style={{ fontSize: '1.25rem', fontWeight: 700, marginBottom: '16px' }}>Panel de Administración (Sec 6.7)</h2>
-      <div style={{ display: 'flex', gap: '8px', borderBottom: '1px solid #e2e8f0', marginBottom: '20px' }}>
-        <button
-          onClick={() => setTab('users')}
-          style={{ padding: '10px 16px', border: 'none', background: 'none', fontWeight: tab === 'users' ? 700 : 500, color: tab === 'users' ? '#2563eb' : '#64748b', borderBottom: tab === 'users' ? '2px solid #2563eb' : 'none', cursor: 'pointer' }}
-        >
-          Usuarios y Roles (RF-02)
-        </button>
-        <button
-          onClick={() => setTab('audit')}
-          style={{ padding: '10px 16px', border: 'none', background: 'none', fontWeight: tab === 'audit' ? 700 : 500, color: tab === 'audit' ? '#2563eb' : '#64748b', borderBottom: tab === 'audit' ? '2px solid #2563eb' : 'none', cursor: 'pointer' }}
-        >
-          Bitácora de Auditoría (RF-11)
-        </button>
-        <button
-          onClick={() => setTab('backups')}
-          style={{ padding: '10px 16px', border: 'none', background: 'none', fontWeight: tab === 'backups' ? 700 : 500, color: tab === 'backups' ? '#2563eb' : '#64748b', borderBottom: tab === 'backups' ? '2px solid #2563eb' : 'none', cursor: 'pointer' }}
-        >
-          Respaldos y Recuperación (RF-21)
-        </button>
-      </div>
-
-      {tab === 'users' && (
-        <div style={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
-            <thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-              <tr>
-                <th style={{ padding: '12px 16px' }}>Nombre</th>
-                <th style={{ padding: '12px 16px' }}>Usuario</th>
-                <th style={{ padding: '12px 16px' }}>Correo</th>
-                <th style={{ padding: '12px 16px' }}>Rol asignado</th>
-                <th style={{ padding: '12px 16px' }}>Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {users.map(u => (
-                <tr key={u.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: '12px 16px', fontWeight: 600 }}>{u.full_name}</td>
-                  <td style={{ padding: '12px 16px' }}>{u.username}</td>
-                  <td style={{ padding: '12px 16px', color: '#64748b' }}>{u.email}</td>
-                  <td style={{ padding: '12px 16px' }}>
-                    <span style={{ padding: '2px 8px', borderRadius: '4px', backgroundColor: '#eff6ff', color: '#2563eb', fontWeight: 600, textTransform: 'capitalize' }}>
-                      {u.role}
-                    </span>
-                  </td>
-                  <td style={{ padding: '12px 16px' }}>
-                    <span style={{ color: u.is_active ? '#059669' : '#dc2626', fontWeight: 600 }}>
-                      {u.is_active ? 'Activo' : 'Inactivo'}
-                    </span>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {tab === 'audit' && (
-        <div style={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.8rem' }}>
-            <thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-              <tr>
-                <th style={{ padding: '10px 14px' }}>Fecha</th>
-                <th style={{ padding: '10px 14px' }}>Usuario</th>
-                <th style={{ padding: '10px 14px' }}>Acción</th>
-                <th style={{ padding: '10px 14px' }}>Objeto</th>
-                <th style={{ padding: '10px 14px' }}>Detalle</th>
-              </tr>
-            </thead>
-            <tbody>
-              {auditLogs.map(l => (
-                <tr key={l.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                  <td style={{ padding: '10px 14px', color: '#64748b', whiteSpace: 'nowrap' }}>
-                    {new Date(l.created_at).toLocaleString('es-ES')}
-                  </td>
-                  <td style={{ padding: '10px 14px', fontWeight: 600 }}>{l.user_name}</td>
-                  <td style={{ padding: '10px 14px' }}>
-                    <span style={{
-                      padding: '2px 6px', borderRadius: '4px', fontSize: '0.7rem', fontWeight: 700,
-                      backgroundColor: l.action.includes('DENIED') || l.action.includes('FAILED') ? '#fee2e2' : '#f1f5f9',
-                      color: l.action.includes('DENIED') || l.action.includes('FAILED') ? '#b91c1c' : '#334155'
-                    }}>
-                      {l.action}
-                    </span>
-                  </td>
-                  <td style={{ padding: '10px 14px', color: '#475569' }}>{l.object_type} #{l.object_id}</td>
-                  <td style={{ padding: '10px 14px', color: '#64748b', maxWidth: '300px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {l.detail}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {tab === 'backups' && (
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '16px' }}>
-            <button
-              onClick={handleCreateBackup}
-              style={{ padding: '8px 16px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer' }}
-            >
-              + Generar respaldo manual ahora
-            </button>
-          </div>
-
-          <div style={{ backgroundColor: '#fff', borderRadius: '8px', border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '0.875rem' }}>
-              <thead style={{ backgroundColor: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
-                <tr>
-                  <th style={{ padding: '12px 16px' }}>Nombre de archivo</th>
-                  <th style={{ padding: '12px 16px' }}>Fecha</th>
-                  <th style={{ padding: '12px 16px' }}>Tamaño</th>
-                  <th style={{ padding: '12px 16px' }}>Estado</th>
-                  <th style={{ padding: '12px 16px', textAlign: 'right' }}>Acciones</th>
-                </tr>
-              </thead>
-              <tbody>
-                {backups.map(b => (
-                  <tr key={b.id} style={{ borderBottom: '1px solid #f1f5f9' }}>
-                    <td style={{ padding: '12px 16px', fontWeight: 600 }}>{b.filename}</td>
-                    <td style={{ padding: '12px 16px', color: '#64748b' }}>{new Date(b.created_at).toLocaleString('es-ES')}</td>
-                    <td style={{ padding: '12px 16px', color: '#64748b' }}>{(b.size_bytes / 1024).toFixed(1)} KB</td>
-                    <td style={{ padding: '12px 16px' }}>
-                      <span style={{ color: b.status === 'success' ? '#059669' : '#dc2626', fontWeight: 600 }}>
-                        {b.status === 'success' ? 'Completado' : 'Fallido'}
-                      </span>
-                    </td>
-                    <td style={{ padding: '12px 16px', textAlign: 'right' }}>
-                      <button
-                        onClick={() => api.backups.download(b.id, b.filename).catch(err => showToast(err.message, 'error'))}
-                        style={{ color: '#2563eb', fontWeight: 600, marginRight: '12px', textDecoration: 'none', background: 'none', border: 'none', cursor: 'pointer' }}
-                      >
-                        Descargar ZIP
-                      </button>
-                      <button
-                        onClick={() => handleRestoreBackup(b.id)}
-                        style={{ padding: '4px 10px', backgroundColor: '#d97706', color: '#fff', border: 'none', borderRadius: '4px', fontWeight: 600, cursor: 'pointer' }}
-                      >
-                        Restaurar sistema
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </div>
       )}
     </div>

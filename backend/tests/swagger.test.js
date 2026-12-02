@@ -18,7 +18,8 @@ const routeMounts = {
   'backups.routes.js': '/backups',
   'notifications.routes.js': '/notifications',
   'share.routes.js': '/shared',
-  'tags.routes.js': '/tags'
+  'tags.routes.js': '/tags',
+  'system.routes.js': '/system'
 };
 
 test('OpenAPI incluye todos los métodos y rutas Express montados bajo /api/v1', async () => {

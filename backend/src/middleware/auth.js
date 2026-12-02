@@ -21,7 +21,7 @@ export async function authenticate(req, res, next) {
       return res.status(401).json({ error: { code: 'REVOKED_TOKEN', message: 'La sesión fue cerrada. Inicie sesión nuevamente.' } });
     }
     const user = await db.queryOne(
-      'SELECT id, username, email, full_name, role, is_active FROM users WHERE id = ?',
+      'SELECT id, username, email, full_name, role, is_active, theme_preference FROM users WHERE id = ?',
       [decoded.id]
     );
     if (!user) {

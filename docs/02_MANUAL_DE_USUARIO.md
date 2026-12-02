@@ -29,6 +29,8 @@ Al ingresar, verás la pantalla principal llamada **"Mis Documentos"**:
 - **Carpetas:** Se muestran en la parte superior con un icono azul de carpeta. Haz clic sobre cualquier carpeta para abrirla y ver su contenido.
 - **Ruta de navegación (migas de pan):** En la barra superior verás dónde te encuentras (por ejemplo: `Inicio > Finanzas y Contabilidad > Presupuestos 2026`). Puedes hacer clic en cualquiera de los nombres para regresar a esa carpeta.
 - **Cambio de vista:** Puedes alternar entre vista de **cuadrícula** (tarjetas) y vista de **lista** (tabla detallada) usando los botones ubicados en la esquina superior derecha.
+- **Modo claro y modo oscuro:** En la barra superior derecha (junto a tu perfil) encontrarás el selector **Claro / Oscuro**. El tema elegido se aplica a toda la plataforma y se guarda en tu cuenta para conservarse al navegar o al cerrar y volver a iniciar sesión.
+- **Documentos asignados (Revisores):** Si tu cuenta tiene rol de **Revisor**, verás el botón **"Asignados para revisión"** para consultar rápidamente todos los documentos que te solicitaron revisar.
 
 ---
 
@@ -65,6 +67,15 @@ Para evitar que dos personas abran el mismo archivo al mismo tiempo y se borren 
 
 ---
 
+### Tarea 4: ¿Cómo cambiar el nombre de un documento?
+
+Si tienes rol de **Editor** (con permiso de escritura en la carpeta) o **Administrador**:
+1. En la vista de tarjetas o de lista, haz clic en el botón **Renombrar** (icono de lápiz), o abre los detalles del archivo y pulsa **"Renombrar"**.
+2. Escribe el nuevo nombre y pulsa **Guardar**.
+3. **Importante:** Cambiar el nombre no crea una versión nueva ni altera el contenido ni el historial anterior del archivo.
+
+---
+
 ### Tarea 3: ¿Cómo ver el historial y restaurar una versión anterior?
 
 ¿Cometiste un error o necesitas recuperar información de la semana pasada? El historial nunca borra nada:
@@ -74,8 +85,8 @@ Para evitar que dos personas abran el mismo archivo al mismo tiempo y se borren 
    - Número de versión (ej. Versión 1, Versión 2, Versión 3...).
    - Quién hizo el cambio y en qué fecha exacta.
    - El comentario que escribió explicando qué modificó.
-   - Botón para descargar esa versión específica en cualquier momento.
-3. **Para restaurar una versión anterior:**
+   - Botón para descargar esa versión específica (siempre que la carpeta no tenga restringida la descarga de versiones anteriores).
+3. **Para restaurar una versión anterior** (solo **Editores** con permiso de escritura y **Administradores**):
    - Ubica la versión que deseas recuperar y haz clic en **"Restaurar como nueva versión vigente"**.
    - El sistema te mostrará un mensaje de confirmación:
      > *"Esta acción creará una nueva versión con el contenido exacto de la versión seleccionada, sin borrar ninguna versión anterior."*
