@@ -15,6 +15,36 @@ import { PermissionService } from '../services/permissionService.js';
 import { EmailService } from '../services/emailService.js';
 
 const router = express.Router();
+const PREVIEW_TEXT_MIME_TYPES = new Set([
+  'application/json',
+  'application/xml',
+  'application/sql',
+  'text/plain',
+  'text/markdown',
+  'text/csv',
+  'text/html',
+  'text/css',
+  'text/javascript',
+  'text/typescript',
+  'text/x-python'
+]);
+
+function isTextPreviewMime(mimeType) {
+  if (!mimeType) return false;
+  const normalized = mimeType.toLowerCase().split(';')[0].trim();
+  return normalized.startsWith('text/') || PREVIEW_TEXT_MIME_TYPES.has(normalized);
+}
+
+async function ensureBlobReadable(storagePath) {
+  try {
+    const filePath = StorageService.getFilePath(storagePath);
+    await fs.promises.access(filePath, fs.constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const streamFile = (next, res, storagePath, mimeType, downloadName, sizeBytes, inline = false) => {
   res.setHeader('Content-Type', mimeType || 'application/octet-stream');
   res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -55,7 +85,8 @@ router.param('id', async (req, res, next, id) => {
       objectType: 'file', objectId: id,
       detail: { requiredLevel, method: req.method }, req
     });
-    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: `No tiene permiso de ${requiredLevel} para este archivo.` } });
+    const levelLabel = requiredLevel === 'read' ? 'lectura' : 'escritura';
+    return res.status(403).json({ error: { code: 'ACCESS_DENIED', message: `No tiene permiso de ${levelLabel} para este archivo.` } });
   }
   return next();
 });
@@ -375,6 +406,13 @@ router.get('/:id/download', async (req, res, next) => {
     return res.status(404).json({ error: 'Archivo o versión actual no disponible' });
   }
 
+  if (!(await ensureBlobReadable(file.storage_path))) {
+    return res.status(404).json({
+      error: 'Archivo físico no disponible',
+      message: 'El contenido físico de este documento no está disponible en el almacenamiento.'
+    });
+  }
+
   await logAudit({
     userId: req.user.id,
     userName: req.user.full_name,
@@ -485,6 +523,13 @@ router.get('/:id/versions/:versionNum/download', async (req, res, next) => {
 
   if (!version) {
     return res.status(404).json({ error: 'Versión o archivo no encontrado' });
+  }
+
+  if (!(await ensureBlobReadable(version.storage_path))) {
+    return res.status(404).json({
+      error: 'Archivo físico no disponible',
+      message: 'El contenido físico de esta versión no está disponible en el almacenamiento.'
+    });
   }
 
   const ext = path.extname(file.name) || (version.extension ? `.${version.extension}` : '');
@@ -614,15 +659,26 @@ router.get('/:id/preview', async (req, res, next) => {
   if (!file) {
     return res.status(404).json({ error: 'Archivo no encontrado' });
   }
-  if (!(file.mime_type === 'application/pdf' || file.mime_type?.startsWith('image/'))) {
-    return res.status(415).json({ error: 'La vista previa solo está disponible para archivos PDF e imágenes.' });
+  const isPdf = file.mime_type === 'application/pdf';
+  const isSafeImage = Boolean(file.mime_type?.startsWith('image/')) && file.mime_type !== 'image/svg+xml';
+  const isText = isTextPreviewMime(file.mime_type);
+  if (!isPdf && !isSafeImage && !isText) {
+    return res.status(415).json({ error: 'La vista previa está disponible para archivos PDF, imágenes y texto plano.' });
+  }
+
+  if (!(await ensureBlobReadable(file.storage_path))) {
+    return res.status(404).json({
+      error: 'Archivo físico no disponible',
+      message: 'El contenido físico de este documento no está disponible en el almacenamiento.'
+    });
   }
 
   await logAudit({
     userId: req.user.id, userName: req.user.full_name, action: 'FILE_PREVIEW',
     objectType: 'file', objectId: fileId, detail: { name: file.name }, req
   });
-  streamFile(next, res, file.storage_path, file.mime_type, file.name, file.size_bytes, true);
+  const previewMimeType = isText ? 'text/plain; charset=utf-8' : file.mime_type;
+  streamFile(next, res, file.storage_path, previewMimeType, file.name, file.size_bytes, true);
 });
 
 /**

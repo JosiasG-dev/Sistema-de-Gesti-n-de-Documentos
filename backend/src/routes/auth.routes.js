@@ -77,6 +77,10 @@ router.post('/login', async (req, res, next) => {
     });
   }
 
+  if (typeof req.app?.locals?.resetLoginFailures === 'function') {
+    await req.app.locals.resetLoginFailures(req, username).catch(() => {});
+  }
+
   const jti = crypto.randomUUID();
   const token = jwt.sign(
     { id: user.id, username: user.username, role: user.role },

@@ -157,11 +157,13 @@ function cleanParams(params: Record<string, any> = {}): string {
 
 export const api = {
   auth: {
-    login: (username: string, password: string) =>
-      request<{ token: string; user: any }>('/auth/login', {
+    login: (username: string, password: string) => {
+      removeToken();
+      return request<{ token: string; user: any }>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({ username, password })
-      }),
+      });
+    },
     me: () => {
       const token = getToken();
       if (!token) {

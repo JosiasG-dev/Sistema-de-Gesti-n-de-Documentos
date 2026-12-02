@@ -51,11 +51,16 @@ Aplicación web para administrar carpetas y documentos, conservar su historial d
    - Construye las imágenes de backend y frontend cuando sea necesario.
    - Inicia `postgres` (PostgreSQL 16), ejecuta `db-roles` (roles separados `document_admin`, `document_runtime`, `document_migrator`), aplica migraciones automáticamente, crea los usuarios iniciales solo si la base está vacía, e inicia `mailpit`, `backend` y `frontend`.
 5. **Abra su navegador** en **`http://localhost:3000`**.
-6. **Inicie sesión** con una de las cuentas iniciales creadas y la contraseña definida en `SEED_PASSWORD` (visible en `.env`):
+6. **Inicie sesión** ingresando manualmente usuario y contraseña en el formulario formal (no existen accesos directos de demostración en pantalla). Las cuentas iniciales creadas con `SEED_PASSWORD` (visible en `.env`) son:
    - `admin` (Administrador)
    - `editor` (Editor)
    - `revisor` (Revisor)
    - `lector` (Lector)
+
+### Autenticación, sesiones y protección contra fuerza bruta
+- El inicio de sesión limita los intentos **fallidos** por cuenta e IP (`5` intentos fallidos por defecto en 15 minutos, `LOGIN_MAX_ATTEMPTS`), con un techo general por IP (`30` intentos fallidos, `LOGIN_IP_MAX_ATTEMPTS`). Los inicios exitosos no consumen cuota y restablecen el contador de la cuenta, por lo que cambiar entre usuarios en la misma computadora no genera bloqueos injustificados.
+- El cierre de sesión (`POST /api/v1/auth/logout`) revoca el identificador `jti` del JWT en PostgreSQL (`revoked_tokens`) y limpia el estado local de la interfaz antes de iniciar una nueva sesión.
+- Los permisos por carpeta (`read`, `write`, `admin`) habilitan la consulta, vista previa (PDF, imágenes y texto plano) y descarga para cualquier rol autorizado (`Administrador`, `Editor`, `Revisor` y `Lector`). Si una carpeta tiene permisos explícitos asignados, únicamente las cuentas o roles autorizados (y el propietario o administrador) tienen acceso.
 
 ### Direcciones del sistema
 

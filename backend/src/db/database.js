@@ -138,7 +138,7 @@ export const db = {
     let statement = toPostgres(sql.trim().replace(/;$/, ''));
     if (/^INSERT\s+INTO\b/i.test(statement) && !/\bRETURNING\b/i.test(statement)) {
       const table = statement.match(/^INSERT\s+INTO\s+([a-z_]+)/i)?.[1]?.toLowerCase();
-      if (table && !['file_tags', 'file_content_index'].includes(table)) {
+      if (table && !['file_tags', 'file_content_index', 'revoked_tokens', 'file_followers', 'schema_migrations'].includes(table)) {
         statement += ' RETURNING id';
       }
     }

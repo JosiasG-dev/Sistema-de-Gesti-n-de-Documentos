@@ -209,21 +209,28 @@ export default function App() {
     }
   };
 
-  const handleQuickLogin = async (username: string) => {
-    try {
-      const data = await api.auth.login(username, 'Password123!');
-      setToken(data.token);
-      setCurrentUser(data.user);
-      applyUserTheme(data.user);
-      setCurrentView('explorer');
-      setShowLoginModal(false);
-      showToast(`¡Bienvenido/a, ${data.user.fullName}!`);
-      loadFolder(null);
-      loadNotifications();
-      loadTagCatalog();
-    } catch (err: any) {
-      showToast(err.message, 'error');
-    }
+  const resetWorkspaceState = () => {
+    setFolders([]);
+    setFiles([]);
+    setBreadcrumbs([]);
+    setCurrentFolder(null);
+    setCurrentFolderId(null);
+    setShowingAssignedReviews(false);
+    setSearchQuery('');
+    setSearchTag('');
+    setTagCatalog([]);
+    setNotifications([]);
+    setUnreadCount(0);
+    setShowNotifications(false);
+    setSelectedFileId(null);
+    setPreviewFile(null);
+    setFolderAccessId(null);
+    setRenamingFile(null);
+    setEditingFolder(null);
+    setShowUploadModal(false);
+    setShowNewFolderModal(false);
+    setAdminTab('overview');
+    setCurrentView('explorer');
   };
 
   const handleLogout = async () => {
@@ -232,7 +239,7 @@ export default function App() {
     } catch {}
     removeToken();
     setCurrentUser(null);
-    setCurrentView('explorer');
+    resetWorkspaceState();
     setTheme(getStoredThemeForUser(null) || 'light');
     setShowLoginModal(true);
   };
@@ -1188,15 +1195,14 @@ export default function App() {
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onLoginSuccess={(user) => {
+            resetWorkspaceState();
             setCurrentUser(user);
             applyUserTheme(user);
-            setCurrentView('explorer');
             setShowLoginModal(false);
             loadFolder(null);
             loadNotifications();
             loadTagCatalog();
           }}
-          onQuickLogin={handleQuickLogin}
         />
       )}
 
@@ -1372,24 +1378,29 @@ function SharedFilePage({ token, info, error }: { token: string; info: any; erro
   );
 }
 
-function LoginModal({ theme, onToggleTheme, onLoginSuccess, onQuickLogin }: {
+function LoginModal({ theme, onToggleTheme, onLoginSuccess }: {
   theme: ThemeMode;
   onToggleTheme: () => void;
   onLoginSuccess: (u: User) => void;
-  onQuickLogin: (u: string) => void;
 }) {
-  const [username, setUsername] = useState('admin');
-  const [password, setPassword] = useState('Password123!');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    setError(null);
     try {
-      const data = await api.auth.login(username, password);
+      const data = await api.auth.login(username.trim(), password);
       setToken(data.token);
       onLoginSuccess(data.user);
     } catch (err: any) {
-      setError(err.message || 'Error de autenticación');
+      setError(err.message || 'No se pudo iniciar sesión. Verifique sus credenciales.');
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -1398,8 +1409,8 @@ function LoginModal({ theme, onToggleTheme, onLoginSuccess, onQuickLogin }: {
       position: 'fixed', inset: 0, backgroundColor: 'var(--bg-overlay)',
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1000, padding: '16px'
     }}>
-      <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '440px', padding: '28px', boxShadow: 'var(--shadow-lg)' }}>
-        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '4px' }}>
+      <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '420px', padding: '32px', boxShadow: 'var(--shadow-lg)' }}>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '8px' }}>
           <button
             type="button"
             onClick={onToggleTheme}
@@ -1414,84 +1425,69 @@ function LoginModal({ theme, onToggleTheme, onLoginSuccess, onQuickLogin }: {
           </button>
         </div>
 
-        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)', textAlign: 'center', marginBottom: '8px' }}>
-          Gestión Documental
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: '10px', color: 'var(--primary)' }}>
+          <Shield size={32} />
+        </div>
+        <h2 style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-main)', textAlign: 'center', marginBottom: '6px' }}>
+          Plataforma de Gestión Documental
         </h2>
-        <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '20px' }}>
-          Plataforma web con control de versiones inmutable
+        <p style={{ fontSize: '0.84rem', color: 'var(--text-muted)', textAlign: 'center', marginBottom: '22px' }}>
+          Inicie sesión con su cuenta autorizada para acceder al repositorio documental.
         </p>
 
         {error && (
-          <div style={{ padding: '8px 12px', backgroundColor: 'var(--danger-bg)', color: 'var(--danger-text)', borderRadius: '6px', fontSize: '0.85rem', marginBottom: '14px' }}>
+          <div role="alert" style={{ padding: '10px 12px', backgroundColor: 'var(--danger-bg)', color: 'var(--danger-text)', border: '1px solid var(--danger-border)', borderRadius: '6px', fontSize: '0.84rem', marginBottom: '14px' }}>
             {error}
           </div>
         )}
 
         <form onSubmit={handleSubmit}>
-          <div style={{ marginBottom: '12px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>Usuario</label>
+          <div style={{ marginBottom: '14px' }}>
+            <label htmlFor="login-username" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+              Usuario o correo electrónico
+            </label>
             <input
+              id="login-username"
               type="text"
+              autoComplete="username"
+              placeholder="Ingrese su nombre de usuario"
               value={username}
               onChange={e => setUsername(e.target.value)}
+              disabled={submitting}
               required
-              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
             />
           </div>
 
-          <div style={{ marginBottom: '20px' }}>
-            <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>Contraseña</label>
+          <div style={{ marginBottom: '22px' }}>
+            <label htmlFor="login-password" style={{ display: 'block', fontSize: '0.8rem', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+              Contraseña
+            </label>
             <input
+              id="login-password"
               type="password"
+              autoComplete="current-password"
+              placeholder="Ingrese su contraseña"
               value={password}
               onChange={e => setPassword(e.target.value)}
+              disabled={submitting}
               required
-              style={{ width: '100%', padding: '8px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
+              style={{ width: '100%', padding: '9px 12px', borderRadius: '6px', border: '1px solid var(--border-strong)' }}
             />
           </div>
 
           <button
             type="submit"
+            disabled={submitting}
             style={{
               width: '100%', backgroundColor: 'var(--primary)', color: '#ffffff', border: 'none',
-              padding: '10px', borderRadius: '6px', fontWeight: 600, cursor: 'pointer'
+              padding: '10px', borderRadius: '6px', fontWeight: 600,
+              cursor: submitting ? 'not-allowed' : 'pointer', opacity: submitting ? 0.75 : 1
             }}
           >
-            Ingresar al sistema
+            {submitting ? 'Verificando credenciales...' : 'Ingresar al sistema'}
           </button>
         </form>
-
-        <div style={{ marginTop: '24px', paddingTop: '16px', borderTop: '1px solid var(--border)' }}>
-          <p style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', marginBottom: '8px', textAlign: 'center' }}>
-            Acceso Rápido por Rol
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
-            <button
-              onClick={() => onQuickLogin('admin')}
-              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer' }}
-            >
-              👑 Administrador
-            </button>
-            <button
-              onClick={() => onQuickLogin('editor')}
-              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer' }}
-            >
-              ✍️ Editor
-            </button>
-            <button
-              onClick={() => onQuickLogin('revisor')}
-              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer' }}
-            >
-              🔍 Revisor
-            </button>
-            <button
-              onClick={() => onQuickLogin('lector')}
-              style={{ padding: '6px', fontSize: '0.75rem', borderRadius: '6px', border: '1px solid var(--border-strong)', backgroundColor: 'var(--bg-surface-alt)', color: 'var(--text-main)', cursor: 'pointer' }}
-            >
-              📖 Lector
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );
@@ -2910,8 +2906,11 @@ function FolderAccessModal({ folderId, onClose, showToast }: { folderId: number;
 }
 
 function PreviewModal({ file, onClose }: { file: { id: number; name: string; mimeType?: string }; onClose: () => void }) {
-  const isImage = file.mimeType?.startsWith('image/') || /\.(png|jpe?g|gif|webp|svg)$/i.test(file.name);
+  const isImage = file.mimeType?.startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|ico)$/i.test(file.name);
   const isPdf = file.mimeType === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const isText = file.mimeType?.startsWith('text/') ||
+    ['application/json', 'application/xml', 'application/sql'].includes(file.mimeType || '') ||
+    /\.(txt|md|csv|json|xml|log|sql)$/i.test(file.name);
   const [previewSource, setPreviewSource] = useState<string | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
@@ -2920,6 +2919,10 @@ function PreviewModal({ file, onClose }: { file: { id: number; name: string; mim
     let objectUrl: string | null = null;
     setPreviewSource(null);
     setPreviewError(null);
+    if (!isImage && !isPdf && !isText) {
+      setPreviewError('La vista previa en línea está disponible para PDF, imágenes y archivos de texto. Puede descargar este documento para abrirlo.');
+      return () => { active = false; };
+    }
     api.files.previewUrl(file.id).then(url => {
       if (!active) {
         URL.revokeObjectURL(url);
@@ -2934,7 +2937,7 @@ function PreviewModal({ file, onClose }: { file: { id: number; name: string; mim
       active = false;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [file.id]);
+  }, [file.id, isImage, isPdf, isText]);
 
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="preview-dialog-title" style={{
@@ -2942,21 +2945,45 @@ function PreviewModal({ file, onClose }: { file: { id: number; name: string; mim
       display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 1100, padding: '20px'
     }}>
       <div style={{ backgroundColor: 'var(--bg-surface)', border: '1px solid var(--border)', borderRadius: '12px', width: '100%', maxWidth: '900px', height: '80vh', display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: 'var(--shadow-lg)' }}>
-        <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <div style={{ padding: '14px 20px', borderBottom: '1px solid var(--border)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
           <h3 id="preview-dialog-title" style={{ fontSize: '1rem', fontWeight: 600, color: 'var(--text-main)' }}>Vista previa: {file.name}</h3>
-          <button onClick={onClose} aria-label="Cerrar modal" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => api.files.downloadCurrent(file.id, file.name).catch(err => setPreviewError(err.message))}
+              style={{
+                display: 'flex', alignItems: 'center', gap: '6px', padding: '6px 12px',
+                backgroundColor: 'var(--primary)', color: '#ffffff', border: 'none', borderRadius: '6px', fontSize: '0.8rem', fontWeight: 600, cursor: 'pointer'
+              }}
+            >
+              <Download size={14} /> Descargar
+            </button>
+            <button onClick={onClose} aria-label="Cerrar modal" style={{ border: 'none', background: 'none', cursor: 'pointer', color: 'var(--text-muted)' }}><X size={20} /></button>
+          </div>
         </div>
         <div style={{ flex: 1, backgroundColor: 'var(--bg-surface-alt)', display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'auto' }}>
           {previewError ? (
-            <p role="alert" style={{ color: 'var(--danger-text)', padding: '24px', textAlign: 'center' }}>{previewError}</p>
+            <div role="alert" style={{ padding: '24px', textAlign: 'center', maxWidth: '480px' }}>
+              <p style={{ color: 'var(--danger-text)', marginBottom: '14px' }}>{previewError}</p>
+              <button
+                type="button"
+                onClick={() => api.files.downloadCurrent(file.id, file.name).catch(err => setPreviewError(err.message))}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: '6px', padding: '8px 16px',
+                  backgroundColor: 'var(--primary)', color: '#ffffff', border: 'none', borderRadius: '6px', fontWeight: 600, cursor: 'pointer'
+                }}
+              >
+                <Download size={15} /> Descargar documento
+              </button>
+            </div>
           ) : !previewSource ? (
             <p role="status" style={{ color: 'var(--text-secondary)' }}>Cargando vista previa...</p>
           ) : isImage ? (
             <img src={previewSource} alt={file.name} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-          ) : isPdf ? (
-            <iframe src={previewSource} title={file.name} style={{ width: '100%', height: '100%', border: 'none' }} />
+          ) : (isPdf || isText) ? (
+            <iframe src={previewSource} title={file.name} style={{ width: '100%', height: '100%', border: 'none', backgroundColor: '#ffffff' }} />
           ) : (
-            <p role="alert" style={{ color: 'var(--text-secondary)', padding: '24px' }}>La vista previa solo está disponible para PDF e imágenes.</p>
+            <p role="alert" style={{ color: 'var(--text-secondary)', padding: '24px' }}>La vista previa no está disponible para este formato.</p>
           )}
         </div>
       </div>

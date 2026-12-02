@@ -2,13 +2,13 @@ import 'express-async-errors';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import swaggerUi from 'swagger-ui-express';
 import { swaggerDocument } from './swagger/swagger.js';
 import { config } from './config/index.js';
+import { createLoginLimiters } from './middleware/loginRateLimit.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -27,17 +27,16 @@ import shareRouter from './routes/share.routes.js';
 import tagsRouter from './routes/tags.routes.js';
 import systemRouter from './routes/system.routes.js';
 
-export function createServer() {
+export function createServer(options = {}) {
   const app = express();
 
-  const loginLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 10,
-    standardHeaders: 'draft-8',
-    legacyHeaders: false,
-    validate: { xForwardedForHeader: false },
-    message: { error: { code: 'LOGIN_RATE_LIMITED', message: 'Demasiados intentos. Espere 15 minutos e inténtelo nuevamente.' } }
+  const { accountLimiter, ipLimiter, resetAccountFailures } = createLoginLimiters({
+    windowMs: options.loginWindowMs,
+    accountMaxAttempts: options.loginMaxAttempts,
+    ipMaxAttempts: options.loginIpMaxAttempts
   });
+
+  app.locals.resetLoginFailures = resetAccountFailures;
 
   app.use(helmet({
     contentSecurityPolicy: {
@@ -95,7 +94,7 @@ export function createServer() {
     next();
   });
 
-  app.use('/api/v1/auth/login', loginLimiter);
+  app.use('/api/v1/auth/login', ipLimiter, accountLimiter);
 
   // Swagger Documentation (Section 5.1)
   app.get('/api/v1/swagger.json', (req, res) => res.json(swaggerDocument));
