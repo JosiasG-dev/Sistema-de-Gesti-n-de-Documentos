@@ -61,6 +61,7 @@ graph TD
 
 ### 1.3 Capa de Persistencia y Almacenamiento
 - **Base de datos relacional:** PostgreSQL 16. El esquema se crea y actualiza mediante migraciones SQL versionadas; la aplicación no implementa un modo SQLite ni una capa de compatibilidad con MySQL.
+- **Separación de privilegios:** Docker usa una cuenta bootstrap solo para aprovisionar. La API se conecta como rol runtime, sin propiedad de tablas/esquema, sin DDL ni `TRUNCATE`; el rol migrador aplica DDL y posee el esquema. El runtime recibe DML en tablas de negocio y únicamente `SELECT`/`INSERT` sobre `audit_logs`; no puede modificar `schema_migrations`. La API vuelve a aplicar estas concesiones tras las migraciones.
 - **Almacenamiento de binarios direccionable por contenido (CAS):** Los archivos físicos se guardan en el directorio `storage/` nombrados por su hash SHA-256 (`storage/{sha256}`).
   - **Deduplicación:** Si dos usuarios suben un archivo idéntico, o se restaura una versión previa, no se duplica el almacenamiento físico en disco; múltiples registros de versiones apuntan al mismo bloque SHA-256.
   - **Integridad:** Cada descarga verifica la suma de comprobación SHA-256 para garantizar que ningún binario ha sido alterado.
@@ -191,7 +192,8 @@ Conforme a las indicaciones del documento oficial del proyecto, el equipo de des
 1. **Backend en Node.js 26 con Express:**
    - Sugerido formalmente en la sección 9.2. Proporciona alto rendimiento con I/O no bloqueante ideal para *streaming* de archivos pesados (hasta 500 MB) y cálculo criptográfico de hashes SHA-256.
 2. **Persistencia con PostgreSQL:**
-   - El backend se conecta a PostgreSQL mediante `pg`. El esquema se versiona en migraciones SQL y los respaldos utilizan `pg_dump`/`pg_restore`; no se usa SQLite ni se declara compatibilidad con otros motores.
+   - El backend se conecta a PostgreSQL mediante `pg`, con roles runtime y migrador separados. El esquema se versiona en migraciones SQL y los respaldos utilizan `pg_dump`/`pg_restore` con el rol migrador; no se usa SQLite ni se declara compatibilidad con otros motores.
+   - El aprovisionamiento inicial de roles se ejecuta con `docker compose run --rm db-roles`. En una base existente, configure `DB_BOOTSTRAP_USER` con el administrador de PostgreSQL existente y `DB_LEGACY_OWNER` con el propietario anterior antes de ejecutarlo.
 3. **Almacenamiento Direccionable por Hash (CAS):**
    - Responde directamente al requerimiento 5.5 ("Los archivos se nombran utilizando el hash de su contenido... permite detectar archivos duplicados"). Se logra deduplicación física automática y verificación de integridad criptográfica SHA-256.
 4. **Seguridad y Criptografía:**

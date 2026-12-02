@@ -79,6 +79,12 @@ async function stageBuffer(buffer) {
   return stagedPath;
 }
 
+function isWithinDirectory(filePath, directory) {
+  const relativePath = path.relative(path.resolve(directory), path.resolve(filePath));
+  return relativePath !== '' && relativePath !== '..' &&
+    !relativePath.startsWith(`..${path.sep}`) && !path.isAbsolute(relativePath);
+}
+
 export class UploadTransactionService {
   static async createNewFile({ name, folderId = null, sourcePath, buffer, user, comment, req = null }) {
     return this.#commit({ name, folderId, sourcePath, buffer, user, comment, req });
@@ -250,7 +256,7 @@ export class UploadTransactionService {
       }
       throw error;
     } finally {
-      if (tempPath && (createdTemp || tempPath.startsWith(config.storageTempDir))) {
+      if (tempPath && (createdTemp || isWithinDirectory(tempPath, config.storageTempDir))) {
         await fsp.unlink(tempPath).catch(error => {
           if (error.code !== 'ENOENT') console.error('[Storage] Failed to remove temporary upload:', error);
         });

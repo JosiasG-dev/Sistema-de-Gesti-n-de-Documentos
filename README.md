@@ -39,25 +39,26 @@ Desde PowerShell, en la carpeta del proyecto:
 
    ```powershell
    Copy-Item .env.example .env
-   Copy-Item .env.example backend\.env
+   Copy-Item backend\.env.example backend\.env
    ```
 
-2. Reemplace `JWT_SECRET` en ambos archivos por un valor aleatorio de al menos 32 caracteres. Puede generar uno con:
+2. Reemplace `JWT_SECRET` en ambos archivos por un valor aleatorio de al menos 32 caracteres. Defina contraseñas aleatorias diferentes para `DB_BOOTSTRAP_PASSWORD`, `DB_PASSWORD` y `DB_MIGRATION_PASSWORD` en `.env`; copie las variables de conexión de runtime y migración a `backend\.env`. Puede generar secretos con:
 
    ```powershell
    node --input-type=module -e "import { randomBytes } from 'node:crypto'; console.log(randomBytes(32).toString('hex'))"
    ```
 
-   Ajuste también `DB_PASSWORD` en `.env` y `backend\.env` antes de iniciar Docker.
+   `DB_BOOTSTRAP_USER` es solo para administrar PostgreSQL y no debe usarse en la API. La API usa `DB_USER` y el proceso de migraciones usa `DB_MIGRATION_USER`.
 
-3. Inicie PostgreSQL 16 y Mailpit:
+3. Inicie PostgreSQL 16 y Mailpit, y configure los roles separados:
 
    ```powershell
    docker compose up -d postgres mailpit
    docker compose ps
+   docker compose run --rm db-roles
    ```
 
-   PostgreSQL se publica solo en la interfaz local (`127.0.0.1`); el puerto se define mediante `DB_PORT` (5432 por defecto). Mailpit está disponible en `localhost:8025`.
+   Ejecute `db-roles` después de crear PostgreSQL y cada vez que cambie las credenciales de los roles. En instalaciones nuevas, el volumen se inicializa con el usuario bootstrap configurado. Para volúmenes existentes, indique el usuario propietario anterior en `DB_LEGACY_OWNER`; el aprovisionamiento transfiere sus objetos al usuario migrador. PostgreSQL se publica solo en `127.0.0.1`; el puerto se define mediante `DB_PORT` (5432 por defecto). Mailpit está disponible en `localhost:8025`.
 
 4. Instale dependencias y configure una contraseña segura para las cuentas de ejemplo antes de preparar el esquema:
 
@@ -88,8 +89,11 @@ El backend lee `backend\.env`. Use `DATABASE_URL` o configure las variables indi
 
 | Variable | Uso |
 |---|---|
-| `DATABASE_URL` | Dirección de conexión PostgreSQL; si está definida, reemplaza la configuración individual. |
-| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Conexión PostgreSQL. |
+| `DATABASE_URL` | Conexión PostgreSQL para las operaciones de la API. |
+| `DATABASE_MIGRATION_URL` | Conexión independiente para aplicar migraciones y respaldos; si se omite, se usan las variables `DB_MIGRATION_*`. |
+| `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` | Conexión de ejecución de la API, con privilegios limitados. |
+| `DB_MIGRATION_USER`, `DB_MIGRATION_PASSWORD` | Cuenta propietaria del esquema usada por migraciones y `pg_dump`/`pg_restore`; no debe usarse para servir peticiones. |
+| `DB_BOOTSTRAP_USER`, `DB_BOOTSTRAP_PASSWORD` | Credenciales administrativas usadas únicamente por Docker para crear/configurar roles; no copiarlas a `backend\.env`. |
 | `DB_POOL_MAX` | Máximo de conexiones del pool. |
 | `JWT_SECRET`, `JWT_EXPIRES_IN` | Firma y duración de las sesiones. El secreto es obligatorio y debe tener al menos 32 caracteres. |
 | `CORS_ORIGIN` | Orígenes web permitidos; se admiten varios separados por comas. |
@@ -98,15 +102,18 @@ El backend lee `backend\.env`. Use `DATABASE_URL` o configure las variables indi
 | `LOCK_TIMEOUT_MINUTES`, `TRASH_RETENTION_DAYS` | Duración de bloqueos y conservación de la papelera. |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`, `SMTP_SECURE` | Entrega de notificaciones por correo. En desarrollo, Mailpit escucha en `127.0.0.1:1025`. |
 
-Las migraciones versionadas de `backend/src/db/migrations/` se aplican al iniciar la API o el seed. No ejecute el seed sobre una base de datos que contenga información que quiera conservar.
+Las migraciones versionadas de `backend/src/db/migrations/` se aplican al iniciar la API o el seed mediante la cuenta migradora. El proceso de inicio concede al runtime DML sobre tablas de negocio y solo `SELECT`/`INSERT` sobre `audit_logs`; no puede ejecutar DDL, `TRUNCATE` ni modificar `schema_migrations`. No ejecute el seed sobre una base de datos que contenga información que quiera conservar.
 
 ## Pruebas y cobertura
 
 Las pruebas de integración requieren una base PostgreSQL **dedicada**, cuyo nombre termine en `_test`; la suite se niega a ejecutarse contra una base con otro nombre. Créela una vez:
 
 ```powershell
-docker compose exec -T postgres psql -U document_app -d postgres -c "CREATE DATABASE document_management_test;"
+docker compose exec -T postgres psql -U document_admin -d postgres -c "CREATE DATABASE document_management_test OWNER document_migrator;"
+docker compose run --rm -e PGDATABASE=document_management_test db-roles
 ```
+
+Use los nombres reales de `DB_BOOTSTRAP_USER` y `DB_MIGRATION_USER` si los personalizó.
 
 En cada terminal donde ejecute pruebas, configure la conexión de esa ejecución:
 

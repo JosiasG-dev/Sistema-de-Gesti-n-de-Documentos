@@ -16,9 +16,9 @@ import { logAudit } from '../middleware/audit.js';
 const execFileAsync = promisify(execFile);
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
 
-function postgresCliConfig() {
-  if (config.database.connectionString) {
-    const url = new URL(config.database.connectionString);
+function postgresCliConfig(databaseConfig) {
+  if (databaseConfig.connectionString) {
+    const url = new URL(databaseConfig.connectionString);
     return {
       args: ['--host', url.hostname, '--port', url.port || '5432', '--username', decodeURIComponent(url.username), '--dbname', decodeURIComponent(url.pathname.slice(1))],
       password: decodeURIComponent(url.password)
@@ -26,17 +26,17 @@ function postgresCliConfig() {
   }
   return {
     args: [
-      '--host', config.database.host,
-      '--port', String(config.database.port),
-      '--username', config.database.user,
-      '--dbname', config.database.database
+      '--host', databaseConfig.host,
+      '--port', String(databaseConfig.port),
+      '--username', databaseConfig.user,
+      '--dbname', databaseConfig.database
     ],
-    password: config.database.password
+    password: databaseConfig.password
   };
 }
 
 async function runPostgresTool(command, args) {
-  const credentials = postgresCliConfig();
+  const credentials = postgresCliConfig(config.migrationDatabase);
   return execFileAsync(command, [...credentials.args, ...args], {
     env: { ...process.env, PGPASSWORD: credentials.password },
     windowsHide: true,
@@ -208,7 +208,7 @@ async function recordRestore(backup, status, errorMessage = null) {
       last_restored_at = NOW(),
       restore_error = EXCLUDED.restore_error
   `, [backup.id, backup.filename, backup.file_path, backup.size_bytes, backup.created_at, status, errorMessage]);
-  await db.queryOne(`
+  await db.queryOneAsMigration(`
     SELECT setval(pg_get_serial_sequence('backups', 'id'), GREATEST(COALESCE(MAX(id), 1), 1), true)
     FROM backups
   `);

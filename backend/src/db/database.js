@@ -12,6 +12,7 @@ const transactionStorage = new AsyncLocalStorage();
 export const STORAGE_BACKUP_LOCK_KEY = 731904268;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let pool;
+let migrationPool;
 
 function getClient() {
   return transactionStorage.getStore() || getDatabase();
@@ -56,17 +57,44 @@ async function applyMigrations(databasePool) {
   }
 }
 
+function quoteIdentifier(identifier) {
+  return `"${identifier.replace(/"/g, '""')}"`;
+}
+
+async function applyRuntimeGrants(databasePool) {
+  const runtimeRole = quoteIdentifier(config.databaseUser);
+  await databasePool.query(`
+    REVOKE ALL ON SCHEMA public FROM ${runtimeRole};
+    GRANT USAGE ON SCHEMA public TO ${runtimeRole};
+    GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${runtimeRole};
+    GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${runtimeRole};
+    REVOKE ALL ON TABLE public.schema_migrations FROM PUBLIC;
+    REVOKE ALL ON TABLE public.schema_migrations FROM ${runtimeRole};
+    GRANT SELECT ON TABLE public.schema_migrations TO ${runtimeRole};
+    REVOKE ALL ON TABLE public.audit_logs FROM PUBLIC;
+    REVOKE ALL ON TABLE public.audit_logs FROM ${runtimeRole};
+    GRANT SELECT, INSERT ON TABLE public.audit_logs TO ${runtimeRole};
+    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
+    REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM ${runtimeRole};
+  `);
+}
+
 export async function initDatabase() {
   if (!pool) {
     pool = new Pool(config.database);
     pool.on('error', error => console.error('[Database] Unexpected idle client error:', error));
   }
+  if (!migrationPool) {
+    migrationPool = new Pool(config.migrationDatabase);
+    migrationPool.on('error', error => console.error('[Database] Unexpected migration client error:', error));
+  }
 
-  await pool.query('SELECT 1');
+  await Promise.all([pool.query('SELECT 1'), migrationPool.query('SELECT 1')]);
   await fs.mkdir(config.storageDir, { recursive: true });
   await fs.mkdir(config.storageTempDir, { recursive: true });
   await fs.mkdir(config.backupsDir, { recursive: true });
-  await applyMigrations(pool);
+  await applyMigrations(migrationPool);
+  await applyRuntimeGrants(migrationPool);
   return pool;
 }
 
@@ -78,10 +106,10 @@ export function getDatabase() {
 }
 
 export async function closeDatabase() {
-  if (pool) {
-    await pool.end();
-    pool = undefined;
-  }
+  const activePools = [pool, migrationPool].filter(Boolean);
+  pool = undefined;
+  migrationPool = undefined;
+  await Promise.all(activePools.map(activePool => activePool.end()));
 }
 
 export const db = {
@@ -97,6 +125,13 @@ export const db = {
   },
   async queryOne(sql, params = []) {
     const result = await getClient().query(toPostgres(sql), params);
+    return result.rows[0] || null;
+  },
+  async queryOneAsMigration(sql, params = []) {
+    if (!migrationPool) {
+      throw new Error('Migration database pool is not initialized. Call initDatabase() before using it.');
+    }
+    const result = await migrationPool.query(toPostgres(sql), params);
     return result.rows[0] || null;
   },
   async execute(sql, params = []) {

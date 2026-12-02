@@ -4,17 +4,38 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${DB_NAME:-document_management}
-      POSTGRES_USER: ${DB_USER:-document_app}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in the project .env file}
+      POSTGRES_USER: ${DB_BOOTSTRAP_USER:-document_admin}
+      POSTGRES_PASSWORD: ${DB_BOOTSTRAP_PASSWORD:?Set a unique DB_BOOTSTRAP_PASSWORD in the project .env file}
     ports:
       - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-document_app} -d ${DB_NAME:-document_management}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_BOOTSTRAP_USER:-document_admin} -d ${DB_NAME:-document_management}"]
       interval: 5s
       timeout: 5s
       retries: 10
+
+  db-roles:
+    image: postgres:16-alpine
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGPORT: 5432
+      PGDATABASE: ${DB_NAME:-document_management}
+      PGUSER: ${DB_BOOTSTRAP_USER:-document_admin}
+      PGPASSWORD: ${DB_BOOTSTRAP_PASSWORD:?Set a unique DB_BOOTSTRAP_PASSWORD in the project .env file}
+      DB_USER: ${DB_USER:-document_runtime}
+      DB_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in the project .env file}
+      DB_MIGRATION_USER: ${DB_MIGRATION_USER:-document_migrator}
+      DB_MIGRATION_PASSWORD: ${DB_MIGRATION_PASSWORD:?Set a unique DB_MIGRATION_PASSWORD in the project .env file}
+      DB_LEGACY_OWNER: ${DB_LEGACY_OWNER:-}
+    volumes:
+      - ./backend/src/db/setup-roles.sql:/setup-roles.sql:ro
+    command: ["sh", "-ec", "psql --set=ON_ERROR_STOP=1 --file=/setup-roles.sql"]
 
   mailpit:
     image: axllent/mailpit:latest

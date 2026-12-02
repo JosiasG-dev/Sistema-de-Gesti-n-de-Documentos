@@ -63,7 +63,8 @@ La plataforma aplica el principio de mínimo privilegio. Para restringir o deleg
 
 La bitácora de auditoría cumple con criterios de integridad y trazabilidad:
 - **Solo Inserción (*Append-Only*):** La API no expone operaciones de actualización o eliminación y un trigger de PostgreSQL rechaza `UPDATE` y `DELETE`.
-- **Límite de confianza:** El trigger no protege contra `TRUNCATE`, la eliminación del trigger ni acciones del propietario de la tabla o de un superusuario. Para una garantía más fuerte, la cuenta de ejecución de la aplicación debe ser distinta de la cuenta dueña del esquema y no tener privilegios DDL ni `TRUNCATE`; las migraciones deben ejecutarse con una cuenta separada. No considere la bitácora resistente a un administrador de PostgreSQL con privilegios elevados.
+- **Separación efectiva de roles:** La API usa una cuenta runtime distinta de la cuenta migradora/propietaria. El runtime solo tiene `SELECT` e `INSERT` en `audit_logs`; no puede actualizar, borrar, truncar, desactivar el trigger ni crear objetos en el esquema. La cuenta migradora es la única que ejecuta migraciones y puede cambiar el esquema.
+- **Límite de confianza:** Un administrador bootstrap o superusuario de PostgreSQL puede cambiar roles, alterar objetos o eludir estas protecciones. Mantenga sus credenciales fuera del backend y no las use para ejecutar la API. La bitácora no se considera resistente a un administrador de PostgreSQL con privilegios elevados.
 - **Acciones registradas:**
   - `AUTH_LOGIN` / `AUTH_LOGOUT`: Inicio y cierre de sesión con IP.
   - `AUTH_FAILED`: Intentos fallidos de autenticación.
@@ -75,6 +76,14 @@ La bitácora de auditoría cumple con criterios de integridad y trazabilidad:
   - `FILE_DELETE` / `FILE_RESTORE_TRASH`: Borrado y recuperación desde la papelera.
   - `ACCESS_DENIED`: Intentos no autorizados bloqueados por el sistema (ej. intentos de escritura por un Lector).
   - `BACKUP_CREATE` / `BACKUP_RESTORE`: Ciclo de vida de respaldos.
+
+### 4.1 Aprovisionamiento de roles PostgreSQL
+1. Configure `.env` con tres usuarios/contraseñas diferentes: bootstrap, runtime (`DB_USER`) y migrador (`DB_MIGRATION_USER`). No copie credenciales bootstrap a `backend\.env`.
+2. Para un volumen nuevo, inicie PostgreSQL y ejecute `docker compose run --rm db-roles`.
+3. Para un volumen existente, configure `DB_BOOTSTRAP_USER` con el rol administrador que ya existe en PostgreSQL y `DB_LEGACY_OWNER` con el propietario anterior (por ejemplo, el antiguo usuario de la aplicación); mantenga su contraseña actual como `DB_BOOTSTRAP_PASSWORD` hasta ejecutar el aprovisionamiento.
+4. Detenga la API antes de aprovisionar roles en un volumen que ya esté en uso. Ejecute `docker compose run --rm db-roles`; el proceso transfiere los objetos existentes al migrador y establece los permisos runtime.
+5. Configure `backend\.env` con los datos runtime y migración y reinicie la API. No ejecute la API ni el seed con las credenciales bootstrap.
+6. Para crear una base de pruebas dedicada, créela con propietario migrador y ejecute `docker compose run --rm -e PGDATABASE=<nombre> db-roles` para configurar sus permisos antes de iniciar la suite.
 
 ---
 
