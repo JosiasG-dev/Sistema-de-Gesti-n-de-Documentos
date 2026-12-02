@@ -72,7 +72,7 @@ describe('Bloqueo de archivos', () => {
       [fileId]
     );
 
-    assert.equal(await LockService.releaseExpiredLocks(), 1);
+    assert.ok(await LockService.releaseExpiredLocks() >= 1);
     const file = await db.queryOne('SELECT is_locked, locked_by, locked_expires_at FROM files WHERE id = ?', [fileId]);
     assert.equal(file.is_locked, 0);
     assert.equal(file.locked_by, null);

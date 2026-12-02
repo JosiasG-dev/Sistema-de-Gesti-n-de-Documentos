@@ -5,9 +5,9 @@ services:
     environment:
       POSTGRES_DB: ${DB_NAME:-document_management}
       POSTGRES_USER: ${DB_USER:-document_app}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-document_dev_password}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set a unique DB_PASSWORD in the project .env file}
     ports:
-      - "${DB_PORT:-5432}:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

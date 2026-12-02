@@ -61,8 +61,9 @@ La plataforma aplica el principio de mínimo privilegio. Para restringir o deleg
 
 ## 4. Bitácora de Auditoría de Solo-Inserción (RF-11, Sec 5.8)
 
-La bitácora de auditoría cumple con estrictos criterios de integridad y trazabilidad:
-- **Solo Inserción (*Append-Only*):** La base de datos y la API no disponen de ningún método de actualización o eliminación sobre los registros guardados.
+La bitácora de auditoría cumple con criterios de integridad y trazabilidad:
+- **Solo Inserción (*Append-Only*):** La API no expone operaciones de actualización o eliminación y un trigger de PostgreSQL rechaza `UPDATE` y `DELETE`.
+- **Límite de confianza:** El trigger no protege contra `TRUNCATE`, la eliminación del trigger ni acciones del propietario de la tabla o de un superusuario. Para una garantía más fuerte, la cuenta de ejecución de la aplicación debe ser distinta de la cuenta dueña del esquema y no tener privilegios DDL ni `TRUNCATE`; las migraciones deben ejecutarse con una cuenta separada. No considere la bitácora resistente a un administrador de PostgreSQL con privilegios elevados.
 - **Acciones registradas:**
   - `AUTH_LOGIN` / `AUTH_LOGOUT`: Inicio y cierre de sesión con IP.
   - `AUTH_FAILED`: Intentos fallidos de autenticación.
@@ -80,16 +81,17 @@ La bitácora de auditoría cumple con estrictos criterios de integridad y trazab
 ## 5. Procedimiento Operativo de Respaldos y Restauración (RF-21, Sec 7.3)
 
 ### 5.1 Arquitectura del Respaldo Sincronizado
-Un respaldo consiste en un archivo comprimido `.zip` que contiene **de forma coherente y atómica**:
-1. `database.db`: Instantánea íntegra de la base de datos relacional (con punto de control `PRAGMA wal_checkpoint(TRUNCATE)` ejecutado).
-2. `storage/`: Copia de todos los binarios físicos almacenados y nombrados por su hash SHA-256.
-3. `manifest.json`: Metadatos del respaldo (versión, fecha, responsable, conteo de archivos).
+Un respaldo consiste en un archivo `.zip` con:
+1. `database.dump`: volcado PostgreSQL en formato custom, generado con `pg_dump`.
+2. `storage/<sha256>`: binarios referenciados por las versiones, validados contra su hash SHA-256.
+3. `manifest.json`: versión del formato, fecha, responsable, versión del esquema y hashes/tamaños esperados.
+
+La creación y restauración requieren `pg_dump` y `pg_restore` disponibles en el `PATH` del proceso Node.js. El sistema coordina el respaldo con un bloqueo advisory, pero la documentación no afirma que todas las escrituras estén globalmente pausadas.
 
 ### 5.2 Generación de Respaldo Manual
 1. Ingrese a la pestaña **Respaldos y Recuperación**.
 2. Haga clic en el botón azul **"+ Generar respaldo manual ahora"**.
-3. El sistema pausará escrituras momentáneamente, empaquetará la base de datos y los binarios, y generará un archivo nombrado:  
-   `respaldo_AAAA-MM-DDTHH-mm-ss.zip` en el directorio `./backups/`.
+3. El sistema empaquetará el volcado y los binarios validados en un archivo ZIP con nombre `respaldo_<fecha>_<id>.zip` dentro del directorio configurado como `BACKUPS_DIR`.
 4. El respaldo figurará en la tabla con su tamaño exacto y estado **Completado**. Puede descargarlo a un medio de almacenamiento externo seguro mediante el botón **"Descargar ZIP"**.
 
 ### 5.3 Respaldos Automáticos Programados
@@ -108,7 +110,7 @@ El planificador del backend (`node-cron`) ejecuta automáticamente las siguiente
 2. Haga clic en el botón naranja **"Restaurar sistema"**.
 3. Confirme el cuadro de diálogo. El sistema:
    - Cerrará temporalmente las conexiones a la base de datos.
-   - Extraerá el archivo `database.db` y sincronizará los binarios en `storage/`.
+   - Restaurará `database.dump` con `pg_restore` y sincronizará los binarios validados con el directorio configurado como `STORAGE_DIR`.
    - Reinicializará el motor de datos.
    - Registrará el evento `BACKUP_RESTORE` en la auditoría.
 4. La página se recargará automáticamente reflejando el estado restaurado.
@@ -116,7 +118,6 @@ El planificador del backend (`node-cron`) ejecuta automáticamente las siguiente
 #### Opción B: Restauración Manual en Servidor (En caso de caída total)
 1. Detenga el servicio de Node.js.
 2. Descomprima el archivo `respaldo_XXXX.zip`.
-3. Copie `database.db` a `backend/data/gestion_documental.db`.
-4. Copie el contenido de la carpeta `storage/` a `backend/storage/`.
-5. Inicie el servicio de Node.js (`npm start`).
-6. El sistema reanudará operaciones normalmente con cero inconsistencias.
+3. Configure `pg_restore` para restaurar `database.dump` en una instancia PostgreSQL compatible, siguiendo el procedimiento de recuperación aprobado para su entorno.
+4. Copie los binarios de `storage/` al directorio configurado como `STORAGE_DIR`.
+5. Inicie el servicio de Node.js (`npm start`) y verifique la salud de la API y la integridad de los documentos restaurados.

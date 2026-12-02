@@ -57,7 +57,7 @@ Desde PowerShell, en la carpeta del proyecto:
    docker compose ps
    ```
 
-   La configuración predeterminada publica PostgreSQL en `localhost:5432` y Mailpit en `localhost:8025`. La interfaz de Mailpit permite revisar los correos de desarrollo.
+   PostgreSQL se publica solo en la interfaz local (`127.0.0.1`); el puerto se define mediante `DB_PORT` (5432 por defecto). Mailpit está disponible en `localhost:8025`.
 
 4. Instale dependencias y configure una contraseña segura para las cuentas de ejemplo antes de preparar el esquema:
 
@@ -111,9 +111,12 @@ docker compose exec -T postgres psql -U document_app -d postgres -c "CREATE DATA
 En cada terminal donde ejecute pruebas, configure la conexión de esa ejecución:
 
 ```powershell
-$env:DATABASE_URL = "postgresql://document_app:document_dev_password@127.0.0.1:5432/document_management_test"
+$env:DB_NAME = "document_management_test"
 npm --prefix backend test
+Remove-Item Env:DB_NAME
 ```
+
+Las pruebas toman el resto de la conexión y los secretos desde `backend\.env`; no use credenciales de ejemplo ni la base de datos de desarrollo.
 
 La suite se ejecuta en serie porque la prueba de recuperación restaura la base completa desde un respaldo. Para generar el informe de cobertura:
 

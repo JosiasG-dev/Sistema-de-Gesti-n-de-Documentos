@@ -16,7 +16,7 @@ export async function logAudit({
 }) {
   let ipAddress = '127.0.0.1';
   if (req) {
-    ipAddress = req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1';
+    ipAddress = req.socket?.remoteAddress || 'unknown';
     if (!userId && req.user) {
       userId = req.user.id;
       userName = req.user.full_name || req.user.username;

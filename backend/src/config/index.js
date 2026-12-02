@@ -21,7 +21,7 @@ export const config = {
         port: Number.parseInt(process.env.DB_PORT || '5432', 10),
         database: process.env.DB_NAME || 'document_management',
         user: process.env.DB_USER || 'document_app',
-        password: process.env.DB_PASSWORD || 'document_dev_password',
+        password: process.env.DB_PASSWORD || '',
         max: Number.parseInt(process.env.DB_POOL_MAX || '10', 10)
       },
   dataDir: process.env.DATA_DIR || path.join(ROOT_DIR, 'data'),
@@ -52,7 +52,7 @@ export function validateConfig() {
   if (config.nodeEnv === 'production' && config.corsOrigin.includes('*')) {
     throw new Error('CORS_ORIGIN must not allow wildcard origins in production.');
   }
-  if (config.nodeEnv === 'production' && !process.env.DB_PASSWORD && !process.env.DATABASE_URL) {
-    throw new Error('DB_PASSWORD or DATABASE_URL must be configured in production.');
+  if (!process.env.DATABASE_URL && !process.env.DB_PASSWORD) {
+    throw new Error('DB_PASSWORD or DATABASE_URL must be configured.');
   }
 }

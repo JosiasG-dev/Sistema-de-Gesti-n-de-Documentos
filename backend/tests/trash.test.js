@@ -23,7 +23,6 @@ describe('5. Papelera de Reciclaje y Restauración (RF-10, Criterio 6)', () => {
       comment: 'Versión 1'
     });
 
-    after(async () => closeDatabase());
     testFileId = created.fileId;
 
     await VersionService.addNewVersion({
@@ -40,6 +39,8 @@ describe('5. Papelera de Reciclaje y Restauración (RF-10, Criterio 6)', () => {
       comment: 'Versión 3'
     });
   });
+
+  after(async () => closeDatabase());
 
   test('Criterio 6: Eliminar archivo, moverlo a papelera y restaurarlo conservando todo su historial', async () => {
     // 1. Delete file (soft-delete) via filesRouter

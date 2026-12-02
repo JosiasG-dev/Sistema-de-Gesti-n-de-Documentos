@@ -29,7 +29,7 @@ graph TD
     end
 
     subgraph Capa_Persistencia [3. Capa de Persistencia Sincronizada]
-        DB[(Base de Datos Relacional: SQLite WAL / PostgreSQL)]
+        DB[(PostgreSQL 16)]
         Storage[(Almacenamiento Físico Direccionable por Hash SHA-256)]
         Backups[(Archivos de Respaldo ZIP Sincronizados)]
     end
@@ -60,10 +60,11 @@ graph TD
 - **Documentación interactiva:** OpenAPI 3.0 con Swagger UI en `/api/docs`.
 
 ### 1.3 Capa de Persistencia y Almacenamiento
-- **Base de datos relacional:** SQLite con modo WAL (*Write-Ahead Logging*) y llaves foráneas forzosas para desarrollo/producción local sin dependencias externas complejas, totalmente compatible con PostgreSQL o MySQL mediante la capa de abstracción.
+- **Base de datos relacional:** PostgreSQL 16. El esquema se crea y actualiza mediante migraciones SQL versionadas; la aplicación no implementa un modo SQLite ni una capa de compatibilidad con MySQL.
 - **Almacenamiento de binarios direccionable por contenido (CAS):** Los archivos físicos se guardan en el directorio `storage/` nombrados por su hash SHA-256 (`storage/{sha256}`).
   - **Deduplicación:** Si dos usuarios suben un archivo idéntico, o se restaura una versión previa, no se duplica el almacenamiento físico en disco; múltiples registros de versiones apuntan al mismo bloque SHA-256.
   - **Integridad:** Cada descarga verifica la suma de comprobación SHA-256 para garantizar que ningún binario ha sido alterado.
+- **Respaldos:** Se genera un ZIP que contiene `database.dump` (formato custom de `pg_dump`), los binarios referenciados y `manifest.json`; la restauración usa `pg_restore`. Se requieren las herramientas cliente de PostgreSQL disponibles en el `PATH`.
 
 ---
 
@@ -189,8 +190,8 @@ Conforme a las indicaciones del documento oficial del proyecto, el equipo de des
 
 1. **Backend en Node.js 26 con Express:**
    - Sugerido formalmente en la sección 9.2. Proporciona alto rendimiento con I/O no bloqueante ideal para *streaming* de archivos pesados (hasta 500 MB) y cálculo criptográfico de hashes SHA-256.
-2. **Persistencia con SQLite (WAL) y soporte PostgreSQL:**
-   - La sección 7.1 y 9.3 autorizan al equipo a proponer el modelo relacional definitivo. Se implementó una base de datos relacional estándar configurada en modo WAL (*Write-Ahead Logging*) con `PRAGMA busy_timeout = 5000` y llaves foráneas estrictas. Esto permite despliegue *zero-configuration* en cualquier máquina de desarrollo y pruebas, manteniendo compatibilidad total con PostgreSQL.
+2. **Persistencia con PostgreSQL:**
+   - El backend se conecta a PostgreSQL mediante `pg`. El esquema se versiona en migraciones SQL y los respaldos utilizan `pg_dump`/`pg_restore`; no se usa SQLite ni se declara compatibilidad con otros motores.
 3. **Almacenamiento Direccionable por Hash (CAS):**
    - Responde directamente al requerimiento 5.5 ("Los archivos se nombran utilizando el hash de su contenido... permite detectar archivos duplicados"). Se logra deduplicación física automática y verificación de integridad criptográfica SHA-256.
 4. **Seguridad y Criptografía:**

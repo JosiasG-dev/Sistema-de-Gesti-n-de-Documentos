@@ -109,7 +109,19 @@ export class UploadTransactionService {
         createdTemp = true;
       }
 
-      const filename = options.originalFilename || name;
+      let filename = options.originalFilename || name;
+      if (!filename && fileId != null) {
+        const existingFile = await db.queryOne(
+          'SELECT name FROM files WHERE id = ? AND is_deleted = 0',
+          [fileId]
+        );
+        if (!existingFile) {
+          const error = new Error('El archivo no existe o fue eliminado.');
+          error.statusCode = 404;
+          throw error;
+        }
+        filename = existingFile.name;
+      }
       const [integrity, detected] = await Promise.all([
         hashFile(tempPath),
         inspectFile(tempPath, filename)
